@@ -197,38 +197,37 @@ $('#dlgCancel').addEventListener('click',()=>dlgClose(dlgWithInput?null:false));
 $('#dlgIn').addEventListener('keydown',e=>{if(e.key==='Enter')dlgClose(e.target.value.trim())});
 $('#dlg').addEventListener('click',e=>{if(e.target.id==='dlg')dlgClose(dlgWithInput?null:false)});
 
-/* ————— полукруговой спидометр: один трек, три сегмента Б/Ж/У —————
-   Геометрия: одна полуокружность 180°→0°. Зоны по 60° с зазором 3° между сегментами.
-   Каждый сегмент заливается ровно на долю прогресса своей цели (pathLength=100,
-   плоские радиальные края — точные секторы, без искажения от круглых кепов). */
+/* ————— спидометр: ОДНА дуга, три сегмента на ней —————
+   Один и тот же path «d» для трека и всех трёх заливок. Сегменты — трети длины дуги
+   (0–33.3% белки, 33.3–66.6% жиры, 66.6–100% углеводы); заливка сегмента —
+   dasharray по его доле прогресса со сдвигом dashoffset в начало своей трети.
+   Радиус, толщина и геометрия у всех общие — это одна дуга, а не три линии. */
 let gaugeRAF=null,gaugeShown={p:0,f:0,c:0},gaugeShownKcal=0,lastGauge=null;
-const GAUGE={cx:170,cy:164,r:136,sw:24};
-const GAUGE_ZONES=[['p',180,121.5],['f',118.5,61.5],['c',58.5,0]];
-const gpolar=deg=>{const a=deg*Math.PI/180;return[(GAUGE.cx+GAUGE.r*Math.cos(a)).toFixed(2),(GAUGE.cy-GAUGE.r*Math.sin(a)).toFixed(2)]};
-const garc=(a0,a1)=>{const [x0,y0]=gpolar(a0),[x1,y1]=gpolar(a1);return `M ${x0} ${y0} A ${GAUGE.r} ${GAUGE.r} 0 0 1 ${x1} ${y1}`};
+const GAUGE={cx:180,cy:170,r:146,sw:30};
+const GARC=`M ${GAUGE.cx-GAUGE.r} ${GAUGE.cy} A ${GAUGE.r} ${GAUGE.r} 0 0 1 ${GAUGE.cx+GAUGE.r} ${GAUGE.cy}`;
+const SEG_START={p:0,f:100/3,c:200/3};
 function gaugeHTML(t,G){
   const frac=x=>Math.max(0,Math.min(1,x));
   const targets={p:frac(t.p/(G.p||1)),f:frac(t.f/(G.f||1)),c:frac(t.c/(G.c||1))};
-  const overK=t.k>G.k,left=Math.round(G.k-t.k),pct=G.k?Math.round(t.k/G.k*100):0;
-  const segs=GAUGE_ZONES.map(([x,a0,a1])=>{
-    const col=x=='p'?'var(--cp)':x=='f'?'var(--cf)':'var(--cc)';
-    return `<path data-seg="${x}" d="${garc(a0,a1)}" fill="none" stroke="${col}" stroke-width="${GAUGE.sw}" pathLength="100" stroke-dasharray="0 100" stroke-opacity="0"/>`;
-  }).join('');
-  const col=(x,cls)=>{const l=G[x]-t[x],over=l<0;
-    return `<div class="macro-col"><div class="mc-name"><span class="mc-dot" style="background:var(--c-${x})"></span>${N[x]}</div><div class="mc-val">${r(t[x])} <small>г</small></div><div class="mc-sub${over?' over':''}">цель ${r(G[x])} г<br>${over?('превышение +'+r(Math.abs(l))+' г'):('осталось '+r(l)+' г')}</div></div>`};
-  const h=`<section class="gauge-card rise" style="--i:1" id="gaugeCard" aria-label="Калории и БЖУ за день">
+  const overK=t.k>G.k,left=Math.round(G.k-t.k);
+  const segPath=x=>`<path data-seg="${x}" d="${GARC}" fill="none" stroke="var(--c-${x})" stroke-width="${GAUGE.sw}" pathLength="100" stroke-dasharray="0 100" stroke-dashoffset="${-SEG_START[x]}"/>`;
+  const mm=(x,pos)=>{const l=G[x]-t[x],over=l<0;
+    return `<div class="macro-map-item" style="left:${pos}%"><div class="mc-name"><span class="mc-dot" style="background:var(--c-${x})"></span>${N[x]}</div><div class="mc-val">${r(t[x])} <small>г</small></div><div class="mc-sub${over?' over':''}">из ${r(G[x])} г · ${over?('превышение '+r(Math.abs(l))):('осталось '+r(l))}</div></div>`};
+  const h=`<section class="gauge-zone rise" style="--i:1" id="gaugeCard" aria-label="Калории и БЖУ за день">
     <div class="gauge-wrap">
-      <svg viewBox="0 0 340 192" role="img" aria-label="Калории ${Math.round(t.k)} из ${r(G.k)}. Белки ${r(t.p)} из ${r(G.p)} г, жиры ${r(t.f)} из ${r(G.f)} г, углеводы ${r(t.c)} из ${r(G.c)} г">
-        <path d="${garc(180,0)}" fill="none" stroke="var(--track)" stroke-width="${GAUGE.sw}" stroke-linecap="round"/>
-        ${segs}
-      </svg>
-      <div class="gauge-center">
-        <div class="gauge-kcal num" id="gaugeNum">${Math.abs(left)}</div>
-        <div class="gauge-lab${overK?' over':''}">${overK?'ккал сверх цели':'ккал осталось'}</div>
-        <div class="gauge-sub"><b>${Math.round(t.k)}</b> из ${r(G.k)} ккал · ${pct}%</div>
+      <div style="position:relative">
+        <svg viewBox="0 0 360 196" role="img" aria-label="Калории ${Math.round(t.k)} из ${r(G.k)}. Белки ${r(t.p)} из ${r(G.p)} г, жиры ${r(t.f)} из ${r(G.f)} г, углеводы ${r(t.c)} из ${r(G.c)} г">
+          <path d="${GARC}" fill="none" stroke="var(--track)" stroke-width="${GAUGE.sw}" stroke-linecap="round"/>
+          ${segPath('p')}${segPath('f')}${segPath('c')}
+        </svg>
+        <div class="gauge-center">
+          <div class="gauge-kcal num" id="gaugeNum">${Math.round(t.k)}</div>
+          <div class="gauge-lab">ккал сегодня</div>
+          <div class="gauge-sub${overK?' over':''}">${overK?`цель ${r(G.k)} ккал · превышение на ${Math.abs(left)}`:`цель ${r(G.k)} ккал · осталось ${left}`}</div>
+        </div>
       </div>
+      <div class="macro-map">${mm('p',15)}${mm('f',50)}${mm('c',85)}</div>
     </div>
-    <div class="macro-cols">${col('p')}${col('f')}${col('c')}</div>
   </section>`;
   lastGauge={t:{...t},G:{...G},targets};
   return h;
@@ -243,10 +242,10 @@ function animateGauge(data){
   const draw=p=>{
     ['p','f','c'].forEach(x=>{
       const f=from[x]+(to[x]-from[x])*p;
-      els[x].setAttribute('stroke-dasharray',`${(Math.max(0,f)*100).toFixed(2)} 100`);
+      els[x].setAttribute('stroke-dasharray',`${(Math.max(0,f)*100/3).toFixed(2)} 100`);
       els[x].setAttribute('stroke-opacity',f<0.003?'0':'1');
     });
-    if(numEl){const curK=fromK+(toK-fromK)*p;numEl.textContent=Math.abs(Math.round(G.k-curK))}
+    if(numEl)numEl.textContent=Math.round(fromK+(toK-fromK)*p);
   };
   if(REDUCED()){draw(1);gaugeShown={...to};gaugeShownKcal=toK;return}
   if(gaugeRAF)cancelAnimationFrame(gaugeRAF);
@@ -271,33 +270,32 @@ function entryRow(e){
     <span class="entry-kcal">${Math.round(et.k)}<small>ккал</small></span></button>`;
 }
 const ICON_REPEAT='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.32L3 8"/><path d="M3 3v5h5"/></svg>';
-const ICON_PLUS='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 const ICON_CHEV_L='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>';
 const ICON_CHEV_R='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg>';
 function renderDiary(){
   const t=sum(list()),G=S.goals;
-  const wdShort=new Date(day+'T12:00').toLocaleDateString('ru',{weekday:'long'});
+  const wdLong=new Date(day+'T12:00').toLocaleDateString('ru',{weekday:'long'});
   const monday=shift(day,-(new Date(day+'T12:00').getDay()+6)%7);
   const week=[0,1,2,3,4,5,6].map(i=>{const x=shift(monday,i),o=new Date(x+'T12:00');
-    return btn('go',`<small>${o.toLocaleDateString('ru',{weekday:'short'})}</small><span class="wd-num">${o.getDate()}</span><span class="wdot"></span>`,x,(x==day?'on ':'')+(list(x).length?'has':''))}).join('');
-  let h=`<div class="topbar rise" style="--i:0">
-      ${btn('day',ICON_CHEV_L,-1,'ibtn fill')}
-      <div class="date-stack"><div class="d-wd">${wdShort}</div><div class="d-date"><label class="dt">${fmtDate(day)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><input type="date" id="dp" value="${day}" aria-label="Выбрать дату"></label></div></div>
-      ${btn('day',ICON_CHEV_R,1,'ibtn fill')}
+    return btn('go',`<small>${o.toLocaleDateString('ru',{weekday:'short'})}</small><span class="wd-num">${o.getDate()}</span><span class="wd-bar"></span><span class="wdot"></span>`,x,(x==day?'on ':'')+(list(x).length?'has':''))}).join('');
+  let h=`<div class="day-head rise" style="--i:0">
+      <div><div class="dh-wd">${wdLong}</div><div class="dh-date"><label class="dt">${fmtDate(day)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><input type="date" id="dp" value="${day}" aria-label="Выбрать дату"></label></div></div>
+      <div class="dh-btns">${btn('day',ICON_CHEV_L,-1,'ibtn')}${btn('day',ICON_CHEV_R,1,'ibtn')}</div>
     </div>
     <div class="week rise" style="--i:1">${week}</div>
     ${day!=today?`<div style="text-align:center"><button class="btn btn-ghost today-btn" data-a="today">Сегодня</button></div>`:''}`;
   h+=gaugeHTML(t,G);
-  const meals=M.map((m,i)=>{
+  M.forEach((m,i)=>{
     const a=list().filter(e=>e.meal==i),mt=sum(a);
     const prevDay=Object.keys(S.days).filter(d=>d<day&&list(d).some(e=>e.meal==i)).sort().pop();
-    return `<div class="meal-head"><h3>${m}</h3><span class="meal-kcal">${Math.round(mt.k)}<small>ккал</small></span>${btn('add',ICON_PLUS,i,'add-btn')}</div>
+    h+=`<section class="meal-sec rise" style="--i:${i+2}" aria-label="${m}">
+      <div class="meal-head"><h3>${m}</h3><span class="meal-kcal">${Math.round(mt.k)}<small>ккал</small></span>${btn('add','+ Добавить',i,'add-text')}</div>
       ${a.map(entryRow).join('')}
       ${!a.length&&prevDay?`<button class="repeat-row" data-a="rep" data-i="${i}">${ICON_REPEAT}Повторить ${fmtDate(prevDay)}</button>`:''}
-      ${!a.length&&!prevDay?'<p class="meal-empty">Пока пусто</p>':''}`;
-  }).join('<hr class="sep" style="margin:0 18px">');
-  h+=`<div class="sec-title rise" style="--i:2">Приёмы пищи</div><section class="list rise" style="--i:3" aria-label="Приёмы пищи">${meals}</section>`;
-  if(list(shift(day,-1)).length)h+=`<button class="btn btn-ghost btn-block rise" style="--i:4" data-a="copy">Скопировать вчерашний день</button>`;
+      ${!a.length&&!prevDay?'<p class="meal-empty">Пока пусто</p>':''}
+    </section>`;
+  });
+  if(list(shift(day,-1)).length)h+=`<button class="btn btn-ghost btn-block rise" style="--i:7;margin-top:28px" data-a="copy">Скопировать вчерашний день</button>`;
   return h;
 }
 
@@ -307,7 +305,8 @@ const hasDay=d=>list(d).length>0;
 const avgKey=(ds,x)=>{const l=ds.filter(hasDay);return l.length?l.reduce((a,d)=>a+daySum(d)[x],0)/l.length:0};
 const totalKey=(ds,x)=>ds.reduce((a,d)=>a+daySum(d)[x],0);
 const goalHitK=d=>{if(!hasDay(d))return false;const k=daySum(d).k,g=S.goals.k;return k>=g*0.9&&k<=g*1.1};
-const srow=(lab,val,sub='')=>`<div class="lrow"><span style="min-width:0"><span class="l-lab">${lab}</span>${sub?`<span class="l-sub">${sub}</span>`:''}</span><span class="l-val">${val}</span></div>`;
+const srow=(lab,val,sub='')=>`<div class="drow"><span style="min-width:0"><span class="l-lab">${lab}</span>${sub?`<span class="l-sub">${sub}</span>`:''}</span><span class="l-val">${val}</span></div>`;
+const sblk=(val,lab,sub='',unit='')=>`<div class="sblock"><div class="sb-val">${val}${unit?` <small>${unit}</small>`:''}</div><div class="sb-lab">${lab}</div>${sub?`<div class="sb-sub">${sub}</div>`:''}</div>`;
 function macroAvgRows(ds){
   return ['p','f','c'].map(x=>{
     const a=avgKey(ds,x),g=S.goals[x],pct=g?Math.min(100,a/g*100):0,over=a>g;
@@ -327,7 +326,7 @@ function barChart(ds,metric){
   const lab=long
     ?`<span>${new Date(ds[0]+'T12:00').getDate()} ${MONTHS_RU[new Date(ds[0]+'T12:00').getMonth()].slice(0,3)}</span><span>сегодня</span>`
     :ds.map(d=>`<span>${new Date(d+'T12:00').toLocaleDateString('ru',{weekday:'short'})}</span>`).join('');
-  return `<div class="card chart-wrap rise" style="--i:2">
+  return `<div class="chart-wrap rise" style="--i:2">
     <div class="chart-head"><span class="c-val">${r(avgKey(ds,metric))}</span><span class="c-lab">${unit} в день · цель ${r(goal)} ${unit}</span></div>
     <div class="chart"><div class="goal-line" style="bottom:${goal/max*100}%"><span>цель</span></div>${bars}</div>
     <div class="chart-lab">${lab}</div>
@@ -335,32 +334,31 @@ function barChart(ds,metric){
   </div>`;
 }
 function emptyState(title,text,btnHtml=''){
-  return `<div class="card empty rise" style="--i:2"><div class="e-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></div><h3>${title}</h3><p>${text}</p>${btnHtml}</div>`;
+  return `<div class="empty rise" style="--i:2"><div class="e-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></div><h3>${title}</h3><p>${text}</p>${btnHtml}</div>`;
 }
 function renderStats(){
-  const seg=`<div class="seg" role="tablist" aria-label="Период">
+  const ptabs=`<div class="ptabs" role="tablist" aria-label="Период">
     ${[['day','День'],['week','Неделя'],['month','Месяц']].map(([v,l])=>`<button data-a="sper" data-i="${v}" class="${statPeriod==v?'on':''}" role="tab" aria-selected="${statPeriod==v}">${l}</button>`).join('')}</div>`;
-  let h=`<h1>Статистика</h1>${seg}`;
+  let h=`<h1>Статистика</h1>${ptabs}`;
   if(statPeriod==='day'){
     const t=daySum(statDay),G=S.goals,pct=G.k?Math.round(t.k/G.k*100):0,over=t.k>G.k;
     const left=Math.round(Math.abs(G.k-t.k));
-    h+=`<div class="topbar rise" style="--i:1">
-      ${btn('sday',ICON_CHEV_L,-1,'ibtn fill')}
-      <div class="date-stack"><div class="d-date"><label class="dt">${fmtDate(statDay)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><input type="date" id="sdp" value="${statDay}" aria-label="Выбрать дату"></label></div></div>
-      ${btn('sday',ICON_CHEV_R,1,'ibtn fill')}
+    h+=`<div class="pts-head rise" style="--i:1">
+      <div class="d-date"><label class="dt">${fmtDate(statDay)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><input type="date" id="sdp" value="${statDay}" aria-label="Выбрать дату"></label></div>
+      <div class="dh-btns">${btn('sday',ICON_CHEV_L,-1,'ibtn')}${btn('sday',ICON_CHEV_R,1,'ibtn')}</div>
     </div>
-    <div class="card big-stat rise" style="--i:2">
+    <div class="big-num rise" style="--i:2">
       <div class="bs-lab">Калории за день</div>
       <div class="bs-val">${Math.round(t.k)} <small>ккал</small></div>
-      <div class="bs-sub">${over?`превышение на ${left} ккал`:`осталось ${left} ккал`} · цель ${r(G.k)} ккал · ${pct}%</div>
+      <div class="bs-sub${over?' over':''}">${over?`превышение на ${left} ккал`:`осталось ${left} ккал`} · цель ${r(G.k)} ккал · ${pct}%</div>
     </div>
-    <div class="list rise" style="--i:3">
+    <div style="border-top:1px solid var(--sep);margin-top:16px">
       ${['p','f','c'].map(x=>{const l=G[x]-t[x],o=l<0;return `<div class="macro-row"><div class="ms-top"><span class="ms-dot" style="background:var(--c-${x})"></span><b>${N[x]}</b><span class="m" style="font-size:12.5px">цель ${r(G[x])} г</span><span class="ms-val">${r(t[x])} <small class="m">г</small></span></div><div class="mini-bar"><i style="width:${Math.min(100,t[x]/G[x]*100||0)}%;background:${o?'var(--bad)':`var(--c-${x})`}"></i></div><div class="m" style="font-size:12px;margin-top:5px">${o?'превышение на '+r(Math.abs(l))+' г':'осталось '+r(l)+' г'}</div></div>`}).join('')}
       ${srow('Записей за день',String(list(statDay).length))}
       ${srow('Цель дня',goalHitK(statDay)?`<span class="check-ok">${svgCheck}</span>`:'<span class="m">90–110% от цели</span>')}
     </div>`;
     if(hasDay(statDay)){
-      h+=`<div class="sec-title">По приёмам пищи</div><div class="list">${M.map((m,i)=>{const a=list(statDay).filter(e=>e.meal==i);if(!a.length)return'';const mt=sum(a);return srow(m,`<b>${Math.round(mt.k)}</b> ккал`,`${a.length} зап. · ${macros(mt)}`)}).join('')}</div>`;
+      h+=`<div class="sec-title">По приёмам пищи</div><div style="border-top:1px solid var(--sep)">${M.map((m,i)=>{const a=list(statDay).filter(e=>e.meal==i);if(!a.length)return'';const mt=sum(a);return srow(m,`<b>${Math.round(mt.k)}</b> ккал`,`${a.length} зап. · ${macros(mt)}`)}).join('')}</div>`;
     }else{
       h+=emptyState('За этот день нет записей','Когда появятся записи в дневнике, здесь будут калории, БЖУ и разбивка по приёмам пищи.',`<button class="btn btn-ghost" data-a="gotoadd">Добавить еду</button>`);
     }
@@ -371,16 +369,16 @@ function renderStats(){
     const ds=[...Array(7)].map((_,i)=>shift(today,i-6));
     const logged=ds.filter(hasDay),hits=ds.filter(goalHitK).length;
     h+=metricChips+barChart(ds,statMetric)+`
-    <div class="list rise" style="--i:3">
-      ${srow('Всего за неделю',`<b>${Math.round(totalKey(ds,'k'))}</b> ккал`,`цель недели ${r(S.goals.k*7)} ккал`)}
-      ${srow('В среднем за день',`<b>${Math.round(avgKey(ds,'k'))}</b> ккал`,`по дням с записями · ${logged.length} из 7`)}
-      ${srow('Дней в цели',`<b>${hits}</b> из ${logged.length}`,'калории в пределах ±10%')}
-      ${srow('Самый большой день',logged.length?`<b>${Math.round(Math.max(...logged.map(d=>daySum(d).k)))}</b> ккал`:'' ,logged.length?fmtDate(logged.reduce((b,d)=>daySum(d).k>=daySum(b).k?d:b,logged[0])):'нет данных')}
+    <div class="stat-blocks">
+      ${sblk(Math.round(totalKey(ds,'k')),'Всего за неделю',`цель ${r(S.goals.k*7)}`,'ккал')}
+      ${sblk(Math.round(avgKey(ds,'k')),'В среднем в день',`${logged.length} из 7 дней`,'ккал')}
+      ${sblk(hits,'Дней в цели',`из ${logged.length} с записями`,'')}
+      ${sblk(logged.length?Math.round(Math.max(...logged.map(d=>daySum(d).k))):0,'Самый большой день',logged.length?fmtDate(logged.reduce((b,d)=>daySum(d).k>=daySum(b).k?d:b,logged[0])):'нет данных','ккал')}
     </div>
     <div class="sec-title">БЖУ в среднем за день</div>
-    <div class="list">${macroAvgRows(ds)}</div>
+    <div style="border-top:1px solid var(--sep)">${macroAvgRows(ds)}</div>
     <div class="sec-title">Каждый день</div>
-    <div class="list">${ds.map(d=>{const t=daySum(d),hit=goalHitK(d);return `<div class="lrow"><span style="min-width:0"><span class="l-lab">${new Date(d+'T12:00').toLocaleDateString('ru',{weekday:'short',day:'numeric'})}</span><span class="l-sub">${hasDay(d)?macros(t):'нет записей'}</span></span><span class="l-val">${hasDay(d)?`<b>${Math.round(t.k)}</b> ккал`:''}</span>${hit?`<span class="check-ok" title="Цель достигнута">${svgCheck}</span>`:hasDay(d)?`<span class="check-none" title="Вне диапазона цели">–</span>`:`<span class="check-none">·</span>`}</div>`}).join('')}</div>
+    <div style="border-top:1px solid var(--sep)">${ds.map(d=>{const t=daySum(d),hit=goalHitK(d);return `<div class="drow"><span style="min-width:0"><span class="l-lab">${new Date(d+'T12:00').toLocaleDateString('ru',{weekday:'short',day:'numeric'})}</span><span class="l-sub">${hasDay(d)?macros(t):'нет записей'}</span></span><span class="l-val">${hasDay(d)?`<b>${Math.round(t.k)}</b> ккал`:''}</span>${hit?`<span class="check-ok" title="Цель достигнута">${svgCheck}</span>`:hasDay(d)?`<span class="check-none" title="Вне диапазона цели">–</span>`:`<span class="check-none">·</span>`}</div>`}).join('')}</div>
     ${logged.length?'':'<p class="note">Записи появятся здесь после добавления еды в дневник.</p>'}`;
     return h;
   }
@@ -390,20 +388,20 @@ function renderStats(){
   const delta=avgPrev>0?Math.round((avgNow-avgPrev)/avgPrev*100):null;
   const blocks=[0,1,2,3].map(b=>[...Array(7)].map((_,i)=>shift(today,-(b*7+(6-i)))));
   h+=metricChips+barChart(ds,statMetric)+`
-  <div class="list rise" style="--i:3">
-    ${srow('В среднем за день',`<b>${Math.round(avgNow)}</b> ккал`,`по дням с записями · ${logged.length} из 30`)}
-    ${srow('Всего за 30 дней',`<b>${Math.round(totalKey(ds,'k'))}</b> ккал`,delta==null?'нет данных за прошлый месяц':`к прошлому месяцу: ${delta>0?'+':''}${delta}%`)}
-    ${srow('Дней в цели',`<b>${ds.filter(goalHitK).length}</b> из ${logged.length}`,'калории в пределах ±10%')}
-    ${srow('Тренд калорий',delta==null?'—':delta>0?'рост':delta<0?'снижение':'без изменений',avgPrev?`среднее за прошлый месяц ${Math.round(avgPrev)} ккал`:'недостаточно данных')}
+  <div class="stat-blocks">
+    ${sblk(Math.round(avgNow),'В среднем в день',`${logged.length} из 30 дней`,'ккал')}
+    ${sblk(Math.round(totalKey(ds,'k')),'Всего за 30 дней',delta==null?'нет данных за прошлый месяц':`к прошлому месяцу ${delta>0?'+':''}${delta}%`,'ккал')}
+    ${sblk(ds.filter(goalHitK).length,'Дней в цели',`из ${logged.length} с записями`,'')}
+    ${sblk(delta==null?'—':delta>0?'рост':delta<0?'снижение':'без изм.','Тренд калорий',avgPrev?`было ${Math.round(avgPrev)} ккал`:'нет данных','')}
   </div>
   <div class="sec-title">БЖУ в среднем за день</div>
-  <div class="list">${macroAvgRows(ds)}</div>
+  <div style="border-top:1px solid var(--sep)">${macroAvgRows(ds)}</div>
   <div class="sec-title">Недели месяца</div>
-  <div class="list">${blocks.map((bd,b)=>{
+  <div style="border-top:1px solid var(--sep)">${blocks.map((bd,b)=>{
     const a=avgKey(bd,'k'),older=blocks[b+1]||[...Array(7)].map((_,i)=>shift(today,-(28+(6-i))));
     const ao=avgKey(older,'k'),dd=ao>0&&a>0?Math.round((a-ao)/ao*100):null;
     const lab=b==0?'Последняя неделя':b==1?'Неделю назад':b==2?'2 недели назад':'3 недели назад';
-    return `<div class="lrow"><span style="min-width:0"><span class="l-lab">${lab}</span><span class="l-sub">${fmtDate(bd[0])} — ${fmtDate(bd[6])} · ${bd.filter(hasDay).length} дн. с записями</span></span>${dd!=null?`<span class="delta ${dd<0?'good':dd>0?'bad':'flat'}">${dd>0?'▲ +'+dd+'%':dd<0?'▼ '+dd+'%':'0%'}</span>`:''}<span class="l-val">${a?`<b>${Math.round(a)}</b> ккал`:''}</span></div>`;
+    return `<div class="drow"><span style="min-width:0"><span class="l-lab">${lab}</span><span class="l-sub">${fmtDate(bd[0])} — ${fmtDate(bd[6])} · ${bd.filter(hasDay).length} дн. с записями</span></span>${dd!=null?`<span class="delta ${dd<0?'good':dd>0?'bad':'flat'}">${dd>0?'▲ +'+dd+'%':dd<0?'▼ '+dd+'%':'0%'}</span>`:''}<span class="l-val">${a?`<b>${Math.round(a)}</b> ккал`:''}</span></div>`;
   }).join('')}</div>
   <p class="note">Средние значения считаются по дням с записями. Данные берутся из вашего дневника за всё время хранения.</p>`;
   return h;
@@ -417,8 +415,8 @@ function renderProfile(){
   const P=S.profile,G=S.goals,ap=S.appearance;
   if(profPage==='personal'){
     const acts=[['sedentary','Сидячая · 1.2','Почти без движения, сидячая работа'],['light','Лёгкая · 1.375','Лёгкие тренировки 1–3 раза в неделю'],['moderate','Умеренная · 1.55','Тренировки 3–5 раз в неделю'],['active','Активная · 1.725','Тренировки 6–7 раз в неделю'],['athlete','Очень активная · 1.9','Ежедневные тяжёлые тренировки или физическая работа']];
-    return profBack('Личные данные')+`<div class="card rise" style="--i:1">
-      <label class="field" style="margin-top:0"><span>Имя</span><input class="inp" data-pf="name" placeholder="Как к вам обращаться" value="${esc(P.name||'')}" autocomplete="name"></label>
+    return profBack('Личные данные')+`<div class="rise" style="--i:1;padding-top:4px">
+      <label class="field"><span>Имя</span><input class="inp" data-pf="name" placeholder="Как к вам обращаться" value="${esc(P.name||'')}" autocomplete="name"></label>
       <label class="field"><span>Пол</span><select class="inp" data-pf="sex">
         <option value="" ${!P.sex?'selected':''}>Не указан</option>
         <option value="female" ${P.sex=='female'?'selected':''}>Женский</option>
@@ -429,7 +427,7 @@ function renderProfile(){
       </div>
       <label class="field"><span>Вес, кг</span><input class="inp" data-pf="weight" inputmode="decimal" placeholder="70" value="${esc(P.weight??'')}"></label>
       <label class="field"><span>Уровень активности</span><select class="inp" data-pf="activity">${acts.map(([v,l])=>`<option value="${v}" ${P.activity==v?'selected':''}>${l}</option>`).join('')}</select></label>
-      <p class="m" style="font-size:13px;line-height:1.55;margin:6px 2px 14px">${acts.find(a=>a[0]==P.activity)?.[2]||''} Данные нужны только для расчёта нормы и остаются на устройстве.</p>
+      <p class="m" style="font-size:13px;line-height:1.55;margin:6px 0 14px">${acts.find(a=>a[0]==P.activity)?.[2]||''} Данные нужны только для расчёта нормы и остаются на устройстве.</p>
       <button class="btn btn-pri" data-a="calcgoal">Рассчитать дневную цель</button>
       <p class="note">Расчёт по формуле Миффлина — Сан Жеора с коэффициентом активности. Результат попадёт в «Цели питания», где его можно поправить вручную.</p>
     </div>`;
@@ -438,7 +436,7 @@ function renderProfile(){
     const kcal19=Math.round(4*G.p+9*G.f+4*G.c);
     const row=(x,lab,unitTag)=>`<div class="goal-row"><span class="g-lab">${lab}<small class="m">в день</small></span><input class="plain-input" data-g="${x}" inputmode="decimal" value="${G[x]}" aria-label="${lab}"><span class="unit-tag">${unitTag}</span></div>`;
     return profBack('Цели питания')+`
-    <div class="list">${row('k','Калории','ккал')}${row('p','Белки','г')}${row('f','Жиры','г')}${row('c','Углеводы','г')}</div>
+    <div class="drows rise" style="--i:1">${row('k','Калории','ккал')}${row('p','Белки','г')}${row('f','Жиры','г')}${row('c','Углеводы','г')}</div>
     <p class="note">По целям БЖУ выходит примерно <b>${kcal19} ккал</b>. Значения сохраняются автоматически при изменении.</p>
     <div class="sec-title">Распределение калорий</div>
     <div class="chips">${[['30,30,40','Сбалансированно'],['35,25,40','Больше белка'],['25,35,40','Больше жиров'],['20,30,50','Больше углеводов']].map(([v,l])=>`<button data-a="split" data-i="${v}">${l}</button>`).join('')}</div>
@@ -451,70 +449,68 @@ function renderProfile(){
     <div class="sec-title">Режим</div>
     <div class="seg">${modes.map(([v,l])=>`<button data-a="appmode" data-i="${v}" class="${ap.mode==v?'on':''}">${l}</button>`).join('')}</div>
     <div class="sec-title">Акцентный цвет</div>
-    <div class="list"><div class="swatches">
+    <div class="rise" style="--i:1"><div class="swatches">
       ${ACCENT_IDS.map(sw).join('')}
       <label class="sw sw-custom${ap.accent=='custom'?' on':''}" style="color:${esc(ap.custom)}"><span class="sw-dot"><input type="color" id="customAc" value="${esc(ap.custom)}" aria-label="Свой цвет">${svgCheck}</span>Свой цвет</label>
     </div>
-    <p class="note" style="padding:0 18px 16px;margin-top:2px">Выбран: <b>${ap.accent=='custom'?('свой · '+ap.custom.toUpperCase()):ACCENTS[ap.accent].label}</b>. Акцент используется только для действий и выбора — данных он не касается.</p></div>
-    <div class="list"><div class="preview-row"><div class="prev-bar"><i></i></div><button class="btn btn-pri" style="width:auto;min-height:42px" data-a="noop">Кнопка</button></div></div>
-    <p class="note">Режим «Система» следует настройке тёмной темы iOS. Тёмная тема построена на чёрном фоне с карточками #1C1C1E, светлая — на нейтральном сером с белыми карточками.</p>`;
+    <p class="note">Выбран: <b>${ap.accent=='custom'?('свой · '+ap.custom.toUpperCase()):ACCENTS[ap.accent].label}</b>. Акцент используется только для действий и выбора — данных он не касается.</p></div>
+    <div class="preview-row"><span class="m" style="font-size:13px;font-weight:600">Предпросмотр</span><div class="prev-bar"><i></i></div><button class="btn btn-pri" style="width:auto;min-height:42px" data-a="noop">Кнопка</button></div>
+    <p class="note">Режим «Система» следует настройке тёмной темы iOS. Светлая тема — белый холст с чёрным текстом, тёмная — чёрный холст; цвет фона не меняется от акцента.</p>`;
   }
   if(profPage==='foods'){
     return profBack('Мои продукты')+`
-    ${S.mine.length?`<div class="list">${S.mine.map((p,i)=>`<div class="lrow"><span style="min-width:0"><span class="l-lab">${name(p)}</span><span class="l-sub">${p.items?'Рецепт':Math.round(p.k)+' ккал · Б '+r(p.p)+' · Ж '+r(p.f)+' · У '+r(p.c)+' на 100 '+unit(p)}</span></span><span style="margin-left:auto;display:flex;gap:6px;flex:none">${p.items?'':btn('edm','Изменить',i,'mini-btn')}${btn('delm','Удалить',i,'mini-btn danger')}</span></div>`).join('')}</div>
+    ${S.mine.length?`<div class="drows rise" style="--i:1">${S.mine.map((p,i)=>`<div class="drow"><span style="min-width:0"><span class="l-lab">${name(p)}</span><span class="l-sub">${p.items?'Рецепт':Math.round(p.k)+' ккал · Б '+r(p.p)+' · Ж '+r(p.f)+' · У '+r(p.c)+' на 100 '+unit(p)}</span></span><span style="margin-left:auto;display:flex;gap:6px;flex:none">${p.items?'':btn('edm','Изменить',i,'mini-btn')}${btn('delm','Удалить',i,'mini-btn danger')}</span></div>`).join('')}</div>
     <p class="note">Чтобы изменить рецепт, откройте его из поиска, поправьте граммы ингредиентов и сохраните под тем же названием из корзины.</p>`
     :emptyState('Своих продуктов пока нет','Создавайте продукты и рецепты через кнопку «+» в дневнике — они появятся здесь.',`<button class="btn btn-ghost" data-a="gotoadd">Добавить еду</button>`)}`;
   }
   if(profPage==='data'){
     return profBack('Данные и резервная копия')+`
-    <div class="list">
-      <button class="lrow" data-a="exp"><span><span class="l-lab">Сохранить копию</span><span class="l-sub">все записи, цели и настройки в JSON</span></span><span class="l-val">${chev}</span></button>
-      <label class="lrow file-btn"><span><span class="l-lab">Восстановить из копии</span><span class="l-sub">заменит текущие данные файлом копии</span></span><span class="l-val">${chev}</span><input type="file" id="imp" accept=".json,application/json"></label>
+    <div class="drows rise" style="--i:1">
+      <button class="drow" data-a="exp"><span><span class="l-lab">Сохранить копию</span><span class="l-sub">все записи, цели и настройки в JSON</span></span><span class="l-val">${chev}</span></button>
+      <label class="drow file-btn"><span><span class="l-lab">Восстановить из копии</span><span class="l-sub">заменит текущие данные файлом копии</span></span><span class="l-val">${chev}</span><input type="file" id="imp" accept=".json,application/json"></label>
     </div>
     <p class="note">${S.backup?('Последняя копия сохранена: '+fmtDate(S.backup)+'. '):''}Копии старых версий приложения тоже подходят для восстановления.</p>
     <div class="sec-title">Онлайн-поиск</div>
-    <div class="card" style="margin-top:0">
-      <label class="field" style="margin-top:0"><span>Ключ USDA API <span class="m">(необязательно)</span></span><input class="inp" id="key" value="${esc(S.usda)}" placeholder="Только для англ. запросов в USDA" autocomplete="off"></label>
-      <p class="m" style="font-size:13px;line-height:1.55;margin:2px 2px 2px">Без ключа поиск идёт через Open Food Facts. С ключом англоязычные запросы сначала пробуют USDA, а при неудаче — Open Food Facts.</p>
-    </div>
+    <label class="field"><span>Ключ USDA API <span class="m">(необязательно)</span></span><input class="inp" id="key" value="${esc(S.usda)}" placeholder="Только для англ. запросов в USDA" autocomplete="off"></label>
+    <p class="m" style="font-size:13px;line-height:1.55">Без ключа поиск идёт через Open Food Facts. С ключом англоязычные запросы сначала пробуют USDA, а при неудаче — Open Food Facts.</p>
     <div class="sec-title">Опасная зона</div>
-    <div class="list"><button class="lrow danger" data-a="wipe"><span class="l-lab">Удалить все данные</span></button></div>
+    <div class="drows"><button class="drow danger" data-a="wipe"><span class="l-lab">Удалить все данные</span></button></div>
     <p class="note">Данные хранятся только в этом браузере на этом устройстве. Очистка данных браузера удалит их, поэтому держите резервную копию.</p>`;
   }
   if(profPage==='about'){
     return profBack('О приложении')+`
-    <div class="card about-app rise" style="--i:1">
+    <div class="about-app rise" style="--i:1">
       <img src="icon-180.png" alt="Значок приложения Рацион" width="78" height="78">
       <h2>Рацион</h2>
-      <p>Дневник питания с локальной базой продуктов, поиском по Open Food Facts и USDA, рецептами и статистикой. Версия 3.0</p>
+      <p>Дневник питания с локальной базой продуктов, поиском по Open Food Facts и USDA, рецептами и статистикой. Версия 4.0</p>
     </div>
-    <div class="list">
-      <div class="lrow"><span><span class="l-lab">Хранение данных</span><span class="l-sub">IndexedDB на этом устройстве, без аккаунтов и серверов</span></span></div>
-      <div class="lrow"><span><span class="l-lab">Источники продуктов</span><span class="l-sub">Open Food Facts (ODbL) и USDA FoodData Central</span></span></div>
-      <div class="lrow"><span><span class="l-lab">Работа офлайн</span><span class="l-sub">дневник и встроенная база доступны без сети</span></span></div>
+    <div class="drows">
+      <div class="drow"><span><span class="l-lab">Хранение данных</span><span class="l-sub">IndexedDB на этом устройстве, без аккаунтов и серверов</span></span></div>
+      <div class="drow"><span><span class="l-lab">Источники продуктов</span><span class="l-sub">Open Food Facts (ODbL) и USDA FoodData Central</span></span></div>
+      <div class="drow"><span><span class="l-lab">Работа офлайн</span><span class="l-sub">дневник и встроенная база доступны без сети</span></span></div>
     </div>
     <p class="note">Пищевая ценность из открытых баз может содержать ошибки — проверяйте значения на упаковке для важных решений о здоровье.</p>`;
   }
   const Pname=(P.name||'').trim();
   const modeLab={auto:'Система',light:'Светлая',dark:'Тёмная'}[ap.mode];
   const acLab=ap.accent=='custom'?'Свой цвет':ACCENTS[ap.accent].label;
-  const row=(page,lab,sub,val)=>`<button class="lrow" data-a="profgo" data-i="${page}"><span style="min-width:0"><span class="l-lab">${lab}</span>${sub?`<span class="l-sub">${sub}</span>`:''}</span><span class="l-val">${val}${chev}</span></button>`;
+  const row=(page,lab,sub,val)=>`<button class="drow" data-a="profgo" data-i="${page}"><span style="min-width:0"><span class="l-lab">${lab}</span>${sub?`<span class="l-sub">${sub}</span>`:''}</span><span class="l-val">${val}${chev}</span></button>`;
   return `<h1>Профиль</h1>
   <div class="profile-head rise" style="--i:0">
     <div class="avatar">${Pname?esc(Pname[0].toUpperCase()):'<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5"/></svg>'}</div>
     <div><div class="p-name">${Pname?esc(Pname):'Мой профиль'}</div><div class="p-sub">${P.weight||P.height?`${P.weight?r(num(P.weight))+' кг · ':''}${P.height?r(num(P.height))+' см':''} · ${r(G.k)} ккал в день`:'Личные данные, цели и оформление'}</div></div>
   </div>
   <div class="sec-title">Личное</div>
-  <div class="list">
+  <div class="drows">
     ${row('personal','Личные данные',Pname?esc(Pname):'имя, возраст, рост, вес','')}
     ${row('goals','Цели питания','калории и БЖУ на день',`<b>${r(G.k)}</b>&nbsp;ккал`)}
   </div>
   <div class="sec-title">Оформление</div>
-  <div class="list">
+  <div class="drows">
     ${row('appearance','Внешний вид','тема и акцентный цвет',`<span class="dot-ac" style="background:var(--ac)"></span>${modeLab} · ${acLab}`)}
   </div>
   <div class="sec-title">Данные</div>
-  <div class="list">
+  <div class="drows">
     ${row('foods','Мои продукты и рецепты','',String(S.mine.length))}
     ${row('data','Резервная копия',S.backup?('последняя: '+fmtDate(S.backup)):'экспорт и восстановление JSON','')}
     ${row('about','О приложении','','')}
@@ -533,8 +529,10 @@ function render(keepScroll=false){
   let h=tab==0?renderDiary():tab==1?renderStats():renderProfile();
   $('#v').innerHTML=h;
   last=JSON.stringify(S.days);
-  $('#nv').innerHTML=['Дневник','Статистика','Профиль'].map((l,i)=>`<button data-a="tab" data-i="${i}" class="${tab==i?'on':''}"${tab==i?' aria-current="page"':''}>${NAV_ICONS[i]}${l}</button>`).join('');
-  $('#fab').hidden=tab!=0;
+  const tabBtn=(i,l)=>`<button class="tab${tab==i?' on':''}" data-a="tab" data-i="${i}"${tab==i?' aria-current="page"':''}>${NAV_ICONS[i]}${l}</button>`;
+  $('#nv').innerHTML=tabBtn(0,'Дневник')+tabBtn(1,'Статистика')
+    +`<button class="nav-add" data-a="fab" aria-label="Добавить еду"><span class="nav-add-c"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></button>`
+    +tabBtn(2,'Профиль');
   if(tab==0)requestAnimationFrame(()=>animateGauge(lastGauge));
   if(keepScroll)requestAnimationFrame(()=>scrollTo(0,y));
 }
@@ -576,7 +574,9 @@ function basketHTML(){
 const basketSum=()=>`${Math.round(sum(basket).k)} ккал<small>${macros(sum(basket))} · ${M[meal]}</small>`;
 function search(){
   sheetFrom='search';
-  openSheet(`<div class="sheet-head"><h2>${M[meal]}</h2>${btn('x','<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>','','ibtn')}</div>
+  const mealSeg=`<div class="seg" style="margin:0 0 14px" aria-label="Приём пищи">${M.map((m,i)=>btn('mealset',m,i,meal==i?'on':''))}</div>`;
+  openSheet(`<div class="sheet-head"><h2>Добавить еду</h2>${btn('x','<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>','','ibtn')}</div>
+  ${mealSeg}
   <div class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg><input id="q" class="inp" type="search" placeholder="Найти продукт" aria-label="Найти продукт" enterkeyhint="search" autocomplete="off" autocapitalize="off" value="${esc(query)}"></div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
     <button class="btn btn-ghost" data-a="net" id="netBtn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg>В интернете</button>
@@ -613,7 +613,7 @@ function results(extra,srcLabel=''){
       ${lastq(p)?`<button class="quick-btn" data-a="quick" data-i="${i}" aria-label="Быстро добавить ${r(lastq(p))} ${unit(p)}">+ ${r(lastq(p))} ${unit(p)}</button>`:''}
     </div>`;
   }).join('');
-  res.innerHTML=(srcLabel?`<div class="src-label">${esc(srcLabel)}</div>`:'')+(found.length?`<div class="list" style="margin:8px 0">${rows}</div>`:'<p class="m" style="padding:14px 4px">Ничего не найдено в локальной базе. Запустите онлайн-поиск кнопкой выше или создайте свой продукт.</p>');
+  res.innerHTML=(srcLabel?`<div class="src-label">${esc(srcLabel)}</div>`:'')+(found.length?`<div class="res-rows">${rows}</div>`:'<p class="m" style="padding:14px 0">Ничего не найдено в локальной базе. Запустите онлайн-поиск кнопкой выше или создайте свой продукт.</p>');
 }
 
 /* ————— карточка продукта / записи ————— */
@@ -645,7 +645,7 @@ function card(p,g,e){
       <span class="grams-unit">${u}</span>
       ${btn('step','+',10,'step-btn')}
     </div>
-    <div class="chips" style="justify-content:center">${[-1,1,-5,5].map(x=>btn('step',(x>0?'+':'−')+Math.abs(x),x)).join('')}<span style="width:6px"></span>${[50,100,200].map(x=>btn('grampreset',String(x),x)).join('')}</div>
+    <div class="gpresets">${[-1,1,-5,5].map(x=>btn('step',(x>0?'+':'−')+Math.abs(x),x)).join('')}<span class="m" style="align-self:center;padding:0 2px">·</span>${[50,100,200].map(x=>btn('grampreset',String(x),x)).join('')}</div>
     <div id="tot" class="total-panel" aria-live="polite"></div>
     ${acts}
     ${u=='мл'?'<p class="note">Расчёт приближённый: 1 мл принят за 1 г.</p>':''}`);
@@ -671,7 +671,7 @@ function form(p={},fromProf=false){
   <div class="form-grid">
     ${K.map(x=>`<label class="field"><span>${N[x]} на 100 г</span><input id="n${x}" class="inp" inputmode="decimal" enterkeyhint="next" placeholder="0" value="${p[x]??''}"></label>`).join('')}
   </div>
-  <p class="m" id="khint" style="font-size:13px;margin:4px 2px 0;font-weight:600"></p>
+  <p class="m" id="khint" style="font-size:13px;margin:4px 0 0;font-weight:600"></p>
   <div class="sheet-actions"><button class="btn btn-pri" data-a="keep">Сохранить продукт</button></div>
   <p class="note">Если калории не указаны, они посчитаются по БЖУ: 4·Б + 9·Ж + 4·У.</p>`);
   setTimeout(()=>$('#n0')?.focus(),80);
@@ -880,6 +880,7 @@ const A={
   fab:openAdd,
   gotoadd:()=>{tab=0;profPage=null;day=today;render();openAdd()},
   add:i=>{query='';meal=+i;basket=[];search()},
+  mealset:i=>{meal=+i;search()},
   x:async()=>{if(!basket.length||await confirmDlg('Закрыть без добавления?','Выбранные продукты не попадут в дневник.','Закрыть',false))closeSheet()},
   back:()=>{if(sheetFrom==='entry')closeSheet();else if(sheetFrom==='profile'){closeSheet(true);render()}else search()},
   undo:()=>{try{S.days=JSON.parse($('#toast').dataset.b||'{}')}catch(e){S.days={}}$('#toast').hidden=true;save();render()},
@@ -1074,7 +1075,7 @@ let _dbReq;
 try{
   _dbReq=indexedDB.open('racion',1);
   _dbReq.onupgradeneeded=()=>_dbReq.result.createObjectStore('kv');
-  _dbReq.onerror=()=>{$('#v').innerHTML='<div class="card empty"><h3>Не удалось открыть хранилище</h3><p>Отключите частный доступ в браузере и обновите страницу.</p></div>'};
+  _dbReq.onerror=()=>{$('#v').innerHTML='<div class="empty"><h3>Не удалось открыть хранилище</h3><p>Отключите частный доступ в браузере и обновите страницу.</p></div>'};
   _dbReq.onsuccess=()=>{
     db=_dbReq.result;
     db.onversionchange=()=>db.close();
