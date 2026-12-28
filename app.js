@@ -210,14 +210,14 @@ function gaugeHTML(t,G){
   const frac=x=>Math.max(0,Math.min(1,x));
   const targets={p:frac(t.p/(G.p||1)),f:frac(t.f/(G.f||1)),c:frac(t.c/(G.c||1))};
   const overK=t.k>G.k,left=Math.round(G.k-t.k);
-  const segPath=x=>`<path data-seg="${x}" d="${GARC}" fill="none" stroke="var(--c-${x})" stroke-width="${GAUGE.sw}" pathLength="100" stroke-dasharray="0 100" stroke-dashoffset="${-SEG_START[x]}"/>`;
+  const segPath=x=>`<path class="gauge-seg gauge-seg-${x}" data-seg="${x}" d="${GARC}" stroke-width="${GAUGE.sw}" pathLength="100" stroke-dasharray="0 100" stroke-dashoffset="${-SEG_START[x]}"/>`;
   const mm=(x,pos)=>{const l=G[x]-t[x],over=l<0;
-    return `<div class="macro-map-item" style="left:${pos}%"><div class="mc-name"><span class="mc-dot" style="background:var(--c-${x})"></span>${N[x]}</div><div class="mc-val">${r(t[x])} <small>г</small></div><div class="mc-sub${over?' over':''}">из ${r(G[x])} г · ${over?('превышение '+r(Math.abs(l))):('осталось '+r(l))}</div></div>`};
+    return `<div class="macro-map-item" style="left:${pos}%"><div class="mc-name"><span class="mc-dot" style="background:var(--c-${x})"></span>${N[x]}</div><div class="mc-val">${r(t[x])} <small>г</small></div><div class="mc-sub${over?' over':''}">из ${r(G[x])} г · ${over?('+'+r(Math.abs(l))):('осталось '+r(l))}</div></div>`};
   const h=`<section class="gauge-zone rise" style="--i:1" id="gaugeCard" aria-label="Калории и БЖУ за день">
     <div class="gauge-wrap">
       <div style="position:relative">
         <svg viewBox="0 0 360 196" role="img" aria-label="Калории ${Math.round(t.k)} из ${r(G.k)}. Белки ${r(t.p)} из ${r(G.p)} г, жиры ${r(t.f)} из ${r(G.f)} г, углеводы ${r(t.c)} из ${r(G.c)} г">
-          <path d="${GARC}" fill="none" stroke="var(--track)" stroke-width="${GAUGE.sw}" stroke-linecap="round"/>
+          <path class="gauge-track" d="${GARC}" stroke-width="${GAUGE.sw}" stroke-linecap="round"/>
           ${segPath('p')}${segPath('f')}${segPath('c')}
         </svg>
         <div class="gauge-center">
@@ -282,9 +282,10 @@ function renderDiary(){
       <div><div class="dh-wd">${wdLong}</div><div class="dh-date"><label class="dt">${fmtDate(day)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><input type="date" id="dp" value="${day}" aria-label="Выбрать дату"></label></div></div>
       <div class="dh-btns">${btn('day',ICON_CHEV_L,-1,'ibtn')}${btn('day',ICON_CHEV_R,1,'ibtn')}</div>
     </div>
-    <div class="week rise" style="--i:1">${week}</div>
-    ${day!=today?`<div style="text-align:center"><button class="btn btn-ghost today-btn" data-a="today">Сегодня</button></div>`:''}`;
+    `;
   h+=gaugeHTML(t,G);
+  h+=`<div class="week rise" style="--i:2">${week}</div>
+    ${day!=today?`<div style="text-align:center"><button class="btn btn-ghost today-btn" data-a="today">Сегодня</button></div>`:''}`;
   M.forEach((m,i)=>{
     const a=list().filter(e=>e.meal==i),mt=sum(a);
     const prevDay=Object.keys(S.days).filter(d=>d<day&&list(d).some(e=>e.meal==i)).sort().pop();
@@ -574,7 +575,7 @@ function basketHTML(){
 const basketSum=()=>`${Math.round(sum(basket).k)} ккал<small>${macros(sum(basket))} · ${M[meal]}</small>`;
 function search(){
   sheetFrom='search';
-  const mealSeg=`<div class="seg" style="margin:0 0 14px" aria-label="Приём пищи">${M.map((m,i)=>btn('mealset',m,i,meal==i?'on':''))}</div>`;
+  const mealSeg=`<div class="seg" style="margin:0 0 14px" aria-label="Приём пищи">${M.map((m,i)=>btn('mealset',m,i,meal==i?'on':'')).join('')}</div>`;
   openSheet(`<div class="sheet-head"><h2>Добавить еду</h2>${btn('x','<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>','','ibtn')}</div>
   ${mealSeg}
   <div class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg><input id="q" class="inp" type="search" placeholder="Найти продукт" aria-label="Найти продукт" enterkeyhint="search" autocomplete="off" autocapitalize="off" value="${esc(query)}"></div>
