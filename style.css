@@ -21,8 +21,8 @@
   --ac:#6C4CE0;
   --on-ac:#FFFFFF;
   --cp:#3E7BE0;
-  --cf:#DD8A12;
-  --cc:#9668DC;
+  --cf:#E09A2B;
+  --cc:#2FB38A;
   --bad:#D92D20;
   --ok:#14804A;
   --ease:cubic-bezier(.30,.70,.24,1);
@@ -45,8 +45,8 @@ html.dark{
   --shadow-sheet:0 -14px 54px rgba(0,0,0,.6);
   --shadow-bar:0 12px 38px rgba(0,0,0,.55);
   --cp:#6FA3F2;
-  --cf:#F2AC3E;
-  --cc:#BE93F0;
+  --cf:#F2B454;
+  --cc:#4FD1A5;
   --bad:#FF6B5E;
   --ok:#3ECF8E;
 }
@@ -208,7 +208,8 @@ html.dark .seg button.on{box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .entry-name{font-weight:550;font-size:15.5px;min-width:0;overflow-wrap:anywhere}
 .entry-sub{display:block;font-size:12.5px;color:var(--mu);font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
 .entry-kcal{margin-left:auto;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;flex:none;font-size:15.5px}
-.entry-kcal small{display:block;color:var(--mu);font-weight:550}
+.entry-kcal{white-space:nowrap}
+.entry-kcal small{display:inline;margin-left:4px;color:var(--mu);font-weight:600;font-size:12px}
 .meal-empty{padding:13px 0 4px;font-size:13.5px;color:var(--mu)}
 .repeat-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:12px 0;font-size:14.5px;font-weight:600;color:var(--ac)}
 .repeat-row:active{background:var(--fill)}
@@ -285,7 +286,7 @@ html.dark .seg button.on{box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .bcol:active i{opacity:1}
 @keyframes barGrow{from{transform:scaleY(.05)}}
 .chart-lab{display:flex;justify-content:space-between;font-size:11.5px;color:var(--mu);font-weight:600;margin-top:9px}
-.stat-blocks{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:20px 0 2px;border-top:1px solid var(--sep);padding-top:16px}
+.stat-blocks{display:grid;grid-template-columns:repeat(2,1fr);gap:22px 18px;margin:20px 0 2px;border-top:1px solid var(--sep);padding-top:16px}
 .stat-blocks.two{grid-template-columns:1fr 1fr}
 .sblock .sb-val{font-size:20px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 .sblock .sb-val small{font-size:12px;color:var(--mu);font-weight:600}
@@ -392,6 +393,7 @@ html.dark #box{box-shadow:var(--shadow-sheet),inset 0 1px 0 rgba(255,255,255,.09
 .sheet-sub{color:var(--mu);font-size:13.5px;font-weight:550;margin:-6px 0 12px}
 .sheet-actions{display:grid;gap:10px;margin-top:16px}
 .sheet-actions .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sheet-actions .btn,.row2 .btn{white-space:nowrap}
 
 /* диалог (стекло) */
 #dlg{position:fixed;inset:0;z-index:80;background:rgba(12,12,16,.34);display:grid;place-items:center;padding:22px}
@@ -610,27 +612,25 @@ html.dark .err-panel{background:rgba(255,107,94,.12)}
 .nr-src{font-size:12px;color:var(--mu);font-weight:600}
 .scan-status-line{display:flex;align-items:center;gap:10px;padding:14px 2px;font-size:14px;color:var(--tx2);font-weight:600}
 
-/* ————— сводка дня: кольцо калорий и полоски БЖУ ————— */
+/* ————— полукруг за день ————— */
 :root{--c-p:var(--cp);--c-f:var(--cf);--c-c:var(--cc)}
-.summary{display:flex;flex-direction:column;align-items:center;margin:10px 0 4px}
-.ring-wrap{position:relative;width:min(70vw,264px);aspect-ratio:1}
-.ring{width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
-.ring-track{fill:none;stroke:var(--track)}
-.ring-fill{fill:none;stroke:var(--ac);stroke-linecap:round;transition:stroke-dashoffset .9s var(--ease)}
-.ring-fill.over{stroke:var(--bad)}
-.ring-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 22px}
-.gauge-kcal{font-size:54px;font-weight:800;letter-spacing:-.035em;line-height:1;font-variant-numeric:tabular-nums}
+.summary{display:flex;flex-direction:column;align-items:center;margin:4px 0 0}
+.gauge{position:relative;width:min(86vw,330px)}
+.gauge svg{display:block;width:100%;height:auto;overflow:visible}
+.g-track{fill:none;stroke:var(--track);stroke-width:24px;stroke-linecap:butt}
+.g-seg{fill:none;stroke-width:24px;stroke-linecap:butt}
+.gauge-center{position:absolute;left:0;right:0;bottom:10%;display:flex;flex-direction:column;align-items:center;text-align:center}
+.gauge-kcal{font-size:56px;font-weight:800;letter-spacing:-.035em;line-height:1;font-variant-numeric:tabular-nums}
 .gauge-lab{font-size:13px;color:var(--mu);font-weight:600;margin-top:6px}
-.gauge-sub{font-size:12.5px;color:var(--tx2);font-weight:600;margin-top:8px;font-variant-numeric:tabular-nums}
-.gauge-sub.over{color:var(--bad);font-weight:700}
-.mrows{width:100%;display:grid;gap:16px;margin-top:22px}
-.mrow-top{display:flex;align-items:baseline;gap:8px;font-size:15px}
-.mrow-n{font-weight:600;color:var(--tx2)}
-.mrow-v{margin-left:auto;font-weight:750;font-variant-numeric:tabular-nums}
-.mrow-v small{font-size:13px;color:var(--mu);font-weight:600}
-.mbar{height:6px;border-radius:99px;background:var(--fill);overflow:hidden;margin-top:8px}
-.mbar i{display:block;height:100%;width:100%;border-radius:99px;transform-origin:left center;transition:transform .8s var(--ease)}
-.mbar i.over{background:var(--bad)!important}
+.gauge-sub{display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:8px;font-size:13px;color:var(--tx2);font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
+.gauge-sub .over{color:var(--bad);font-weight:700}
+.mcols{width:100%;display:grid;grid-template-columns:repeat(3,1fr);margin-top:20px;text-align:center}
+.mcol{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+.mc-name{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--tx2)}
+.mc-dot{width:8px;height:8px;border-radius:50%;flex:none}
+.mc-v{font-size:21px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mc-s{font-size:12px;color:var(--mu);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mc-s.over{color:var(--bad)}
 
 /* ————— история за период ————— */
 .rg-row{display:flex;gap:12px;margin:12px 0 18px}
@@ -655,7 +655,10 @@ html.dark .err-panel{background:rgba(255,107,94,.12)}
 
 @media (max-width:360px){
   .gauge-kcal{font-size:46px}
-  .stat-blocks{grid-template-columns:repeat(4,1fr);gap:6px}
   .sblock .sb-val{font-size:17px}
   .sw .sw-dot{width:47px;height:47px}
 }
+
+/* пара действий в листе поиска: подписи не переносятся */
+.pair2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pair2 .btn{white-space:nowrap;font-size:15px;padding-left:10px;padding-right:10px}
