@@ -531,3 +531,105 @@ html.dark .err-panel{background:rgba(255,107,94,.12)}
 
 .drows{border-top:1px solid var(--sep);border-bottom:1px solid var(--sep)}
 .drows .drow:first-child{border-top:0}
+
+/* ————————————————— Сканер штрихкодов (scanner.js) ————————————————— */
+.scan-entry{margin:0 0 12px}
+.scan-entry svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#scan{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;color:var(--tx)}
+#scan[hidden]{display:none}
+.scan-root{overscroll-behavior:contain}
+.scan-cam{position:relative;flex:1;min-height:100%;background:#000;color:#fff;overflow:hidden}
+.scan-cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.scan-vignette{position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(ellipse 70% 42% at 50% 46%,transparent 58%,rgba(0,0,0,.55) 100%)}
+.scan-topbar{position:absolute;top:0;left:0;right:0;z-index:3;display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;
+  background:rgba(20,20,24,.55);backdrop-filter:blur(24px) saturate(170%);-webkit-backdrop-filter:blur(24px) saturate(170%)}
+.scan-cam .scan-topbar .ibtn{color:#fff}
+.scan-cam .scan-topbar .ibtn.on{color:#FFD60A}
+.scan-title{flex:1;text-align:center;font-size:16px;font-weight:650;letter-spacing:-.01em}
+.scan-tb-spacer{width:38px;flex:none}
+.scan-panel{display:flex;flex-direction:column;flex:1;min-height:100%;background:var(--bg)}
+.scan-panel .scan-topbar{position:sticky;top:0;background:var(--glass2);color:var(--tx);
+  border-bottom:1px solid var(--sep);backdrop-filter:blur(28px) saturate(180%);-webkit-backdrop-filter:blur(28px) saturate(180%);padding-top:calc(env(safe-area-inset-top) + 8px)}
+.scan-panel .scan-topbar .ibtn{color:var(--tx)}
+.scan-scroll{padding:18px 18px calc(env(safe-area-inset-bottom) + 28px);overflow-y:auto;flex:1;max-width:var(--appw);width:100%;margin:0 auto}
+.scan-scroll.center{display:flex;flex-direction:column;justify-content:center}
+.scan-frame{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);width:min(74vw,320px);aspect-ratio:1.9/1;border-radius:18px;
+  box-shadow:0 0 0 100vmax rgba(0,0,0,.36);transition:box-shadow .35s var(--ease)}
+.sf-c{position:absolute;width:34px;height:34px;border:4px solid #fff;transition:border-color .25s}
+.sf-tl{top:-2px;left:-2px;border-right:none;border-bottom:none;border-top-left-radius:18px}
+.sf-tr{top:-2px;right:-2px;border-left:none;border-bottom:none;border-top-right-radius:18px}
+.sf-bl{bottom:-2px;left:-2px;border-right:none;border-top:none;border-bottom-left-radius:18px}
+.sf-br{bottom:-2px;right:-2px;border-left:none;border-top:none;border-bottom-right-radius:18px}
+.scan-line{position:absolute;left:10px;right:10px;top:12%;height:2px;border-radius:2px;
+  background:linear-gradient(90deg,transparent,var(--ac),transparent);box-shadow:0 0 14px var(--ac);animation:scanSweep 2.2s ease-in-out infinite}
+@keyframes scanSweep{0%,100%{top:12%}50%{top:86%}}
+.scan-frame.ok .sf-c{border-color:var(--ok)}
+.scan-frame.ok .scan-line{display:none}
+.scan-hint{position:absolute;left:24px;right:24px;top:calc(44% + min(37vw,160px) + 26px);text-align:center;font-size:14.5px;font-weight:550;color:#fff;
+  text-shadow:0 1px 8px rgba(0,0,0,.6);line-height:1.45}
+.scan-bottom{position:absolute;left:0;right:0;bottom:0;z-index:3;padding:14px 18px calc(env(safe-area-inset-bottom) + 18px);
+  display:grid;gap:10px;justify-items:center;background:linear-gradient(180deg,transparent,rgba(0,0,0,.55))}
+.scan-status{font-size:13.5px;font-weight:600;color:rgba(255,255,255,.88);min-height:18px;text-align:center}
+.scan-manual{background:rgba(255,255,255,.16);color:#fff;width:auto;min-width:220px;padding:0 22px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.scan-cam-ok{background:var(--bg);color:var(--tx)}
+.scan-cam-ok .scan-topbar{position:sticky;background:var(--glass2);color:var(--tx);border-bottom:1px solid var(--sep)}
+.scan-cam-ok .scan-topbar .ibtn{color:var(--tx)}
+.scan-state{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;animation:scanIn .35s var(--ease)}
+.ok-badge{width:78px;height:78px;border-radius:50%;background:var(--ok);display:grid;place-items:center;margin-bottom:6px;animation:okPop .4s var(--ease)}
+.ok-badge svg{width:40px;height:40px;stroke:#fff;fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.ss-title{font-size:20px;font-weight:750;letter-spacing:-.015em}
+.ss-sub{display:flex;align-items:center;gap:9px;color:var(--mu);font-size:15px;font-weight:550}
+.ss-code{font-size:13px;color:var(--mu);font-variant-numeric:tabular-nums;letter-spacing:.04em}
+@keyframes okPop{from{transform:scale(.6);opacity:0}}
+@keyframes scanIn{from{opacity:0;transform:translateY(8px)}}
+
+.prod-hero{display:grid;grid-template-columns:96px 1fr;gap:16px;align-items:center;margin-top:2px}
+.prod-img{position:relative;width:96px;height:96px;border-radius:18px;background:var(--fill);overflow:hidden;display:grid;place-items:center}
+.prod-img img{position:relative;z-index:1;width:100%;height:100%;object-fit:contain;background:#fff}
+.prod-img-ph{position:absolute;inset:0;display:grid;place-items:center;color:var(--mu)}
+.prod-img-ph svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.prod-meta{min-width:0}
+.prod-name{font-size:19px;line-height:1.25;font-weight:750;letter-spacing:-.018em;overflow-wrap:anywhere}
+.prod-brand{color:var(--tx2);font-size:14px;font-weight:550;margin-top:4px;overflow-wrap:anywhere}
+.prod-barcode,.prod-serv{display:flex;align-items:center;gap:6px;color:var(--mu);font-size:12.5px;font-weight:600;margin-top:7px;font-variant-numeric:tabular-nums}
+.prod-barcode svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.src-row{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 4px}
+.src-badge,.comp-badge{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:650;padding:6px 11px;border-radius:999px;background:var(--fill);color:var(--tx2)}
+.src-badge svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.comp-badge i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.comp-full{color:var(--ok)}
+.comp-partial{color:var(--cf)}
+.comp-low{color:var(--bad)}
+.nutri-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin:14px 0 0;border-top:1px solid var(--sep);border-bottom:1px solid var(--sep)}
+.nutri-cell{padding:12px 4px 11px;text-align:center;min-width:0}
+.nutri-cell+.nutri-cell{border-left:1px solid var(--sep)}
+.nc-lab{font-size:11.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--mu)}
+.nc-val{font-size:20px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:4px;color:var(--tx)}
+.nc-val.nc-missing{font-size:12.5px;font-weight:650;color:var(--mu);letter-spacing:0;margin-top:8px}
+.nc-unit{font-size:11px;color:var(--mu);margin-top:2px}
+.notes-list{display:grid;gap:8px;margin-top:14px}
+.note-line{display:flex;gap:9px;align-items:flex-start;font-size:13px;line-height:1.5;color:var(--tx2);margin:0}
+.note-line svg{width:16px;height:16px;flex:none;margin-top:2px;stroke:var(--cf);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.grams-card{margin-top:6px}
+.grams-card .grams-unit{font-size:17px;font-weight:600;color:var(--tx2);min-width:26px}
+.grams-card #scanGr{width:128px;text-align:center;font-size:30px;font-weight:700;border:none;background:transparent;color:var(--tx);font-variant-numeric:tabular-nums;outline:none;padding:4px 0}
+.grams-card #scanGr:focus{box-shadow:inset 0 -2px 0 var(--ac)}
+.gpresets button:disabled{opacity:.4}
+.ingr{margin-top:14px;border-top:1px solid var(--sep);padding-top:12px}
+.ingr summary{font-size:14px;font-weight:650;color:var(--tx2);cursor:pointer;list-style:none}
+.ingr summary::-webkit-details-marker{display:none}
+.ingr p{font-size:13.5px;line-height:1.55;color:var(--tx2);margin:8px 0 0}
+.src-link{font-size:12.5px;color:var(--mu);line-height:1.5;margin:14px 0 0}
+.src-link a{color:var(--ac);font-weight:600}
+#scan .sheet-actions .btn-pri:disabled{opacity:.45}
+#scan .err-panel{margin-top:14px}
+#scan .field .inp{font-variant-numeric:tabular-nums}
+#scan .empty .e-icon{margin:0 auto}
+
+@media (prefers-reduced-motion:reduce){
+  .scan-line,.scan-state,.ok-badge{animation:none}
+  .scan-frame,.sf-c{transition:none}
+}
+/* hidden-атрибут должен побеждать display из компонентов сканера */
+#scan [hidden]{display:none!important}
