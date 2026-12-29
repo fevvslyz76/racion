@@ -21,14 +21,28 @@ def bits(code):
     b += '101'
     return b
 
+def bits8(code):
+    # EAN-8: 4 цифры левой половины (кодировка L), 4 — правой (R), защитные 101 / 01010 / 101
+    assert len(code) == 8 and code.isdigit(), 'EAN-8: нужно 8 цифр'
+    assert check(code[:7]) == code[7], 'EAN-8: bad checksum'
+    b = '101'
+    for ch in code[:4]:
+        b += L[int(ch)]
+    b += '01010'
+    for ch in code[4:]:
+        b += R[int(ch)]
+    b += '101'
+    return b
+
 if __name__ == '__main__':
-    # использование: make_ean.py <EAN-13 | blank> <выходной.y4m>
+    # использование: make_ean.py <EAN-13 | EAN-8 | UPC-A (12 цифр) | blank> <выходной.y4m>
     code, out = sys.argv[1], sys.argv[2]
     W, H = 640, 480
     m = 4
     Y = bytearray([255]) * (W * H)           # blank: пустой белый кадр без штрихкода
     if code != 'blank':
-        bar = bits(code)
+        # 8 цифр — EAN-8; 12 цифр — UPC-A (кодируется как EAN-13 с ведущим нулём)
+        bar = bits8(code) if len(code) == 8 else bits(code if len(code) == 13 else '0' + code)
         bw = len(bar) * m
         x0 = (W - bw) // 2
         y0, bh = 60, 260

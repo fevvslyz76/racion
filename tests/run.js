@@ -180,13 +180,19 @@ test('Конвейер: продукт найден → сохранён в кэ
   assert.strictEqual(r2.status, 'ok'); assert.strictEqual(r2.fromCache, true);
   assert.strictEqual(h.calls.length, 1, 'второй поиск не должен ходить в сеть');
 });
-test('Конвейер: продукт не найден (404) → «не найдено» и негативный кэш', async () => {
+test('Конвейер: продукт не найден (404 на v3 и v2) → «не найдено» и негативный кэш', async () => {
   const h = harness(() => makeResp(404, {}));
   const r = await h.pipe.lookup(CODE);
   assert.strictEqual(r.status, 'notfound');
+  assert.strictEqual(h.calls.length, 2, 'перед отказом проверяем второй эндпоинт');
   const r2 = await h.pipe.lookup(CODE);
   assert.strictEqual(r2.status, 'notfound'); assert.strictEqual(r2.fromCache, true);
-  assert.strictEqual(h.calls.length, 1);
+  assert.strictEqual(h.calls.length, 2, 'повтор берётся из негативного кэша');
+});
+test('Конвейер: товар есть только в v2 (v3 отвечает 404) → найден, а не «не найдено»', async () => {
+  const h = harness((url) => (url.includes('/api/v3/') ? makeResp(404, {}) : makeResp(200, { status: 1, product: OFF_OK.product })));
+  const r = await h.pipe.lookup(CODE);
+  assert.strictEqual(r.status, 'ok'); assert.strictEqual(r.product.name, 'Шоколадная паста');
 });
 test('Конвейер: status 0 в ответе = не найдено, а не ошибка сети', async () => {
   const h = harness(() => makeResp(200, { status: 0, status_verbose: 'product not found' }));
@@ -197,7 +203,7 @@ test('Конвейер: негативный кэш истекает — тов�
   await h.pipe.lookup(CODE);
   h.setNow(1e12 + Lookup.NEG_TTL + 1);
   await h.pipe.lookup(CODE);
-  assert.strictEqual(h.calls.length, 2);
+  assert.strictEqual(h.calls.length, 4, 'после истечения негативного кэша снова v3 и v2');
 });
 test('Конвейер: товар без нутриентов → статус ok, hasK=false (не выдумываем)', async () => {
   const h = harness(() => makeResp(200, { status: 'success', product: { code: CODE, product_name: 'Соль морская' } }));
@@ -282,6 +288,92 @@ test('Кэш: свой продукт (mine) никогда не перезап�
   await h.pipe.refresh(CODE);
   assert.strictEqual(cache.store.get(CODE).name, 'Моя запеканка');
   assert.strictEqual(h.calls.length, 1, 'запрос был, но запись не тронута');
+});
+
+/* ———————————— новые проверки: имена, UPC-A, поиск по названию ———————————— */
+test('parseOFFProduct: нет product_name_ru — берём generic_name_ru, а не «не найдено»', () => {
+  const p = Core.parseOFFProduct({ product: { code: '4600104000010', generic_name_ru: 'Молоко пастеризованное', brands: 'Простоквашино', nutriments: { 'energy-kcal_100g': 60 } } }, { code: '4600104000010' });
+  assert.ok(p, 'продукт должен вернуться'); assert.strictEqual(p.name, 'Молоко пастеризованное'); assert.strictEqual(p.nameMissing, false);
+});
+test('parseOFFProduct: совсем без названия, но с брендом — продукт с пометкой', () => {
+  const p = Core.parseOFFProduct({ product: { code: '1', brands: 'Хортица', nutriments: { 'energy-kcal_100g': 480 } } }, { code: '1' });
+  assert.strictEqual(p.name, 'Хортица (название не указано)'); assert.strictEqual(p.nameMissing, true);
+});
+test('parseOFFProduct: без названия, бренда и нутриентов — null (нечего показать)', () => {
+  assert.strictEqual(Core.parseOFFProduct({ product: { code: '2', nutriments: {} } }, { code: '2' }), null);
+});
+test('altCodes: UPC-A сначала 13 знаков, затем 12 (как хранится в базе)', () => {
+  assert.deepStrictEqual(Core.altCodes('0036000291452'), ['0036000291452', '036000291452']);
+  assert.deepStrictEqual(Core.altCodes('4600104000010'), ['4600104000010']);
+});
+test('Конвейер: UPC-A, которого нет в 13-значной форме, найден по 12-значной', async () => {
+  const seen = [];
+  const h = harness((u) => { const c = u.split('/product/')[1].split('?')[0]; seen.push(c);
+    return c === '036000291452' ? makeResp(200, { status: 'success', product: { code: c, product_name: 'Тест UPC', nutriments: { 'energy-kcal_100g': 100 } } }) : makeResp(404, {}); });
+  const r = await h.pipe.lookup('036000291452');
+  assert.strictEqual(r.status, 'ok'); assert.strictEqual(r.product.code, '0036000291452', 'кэш — под сканированным кодом');
+  assert.ok(seen.includes('036000291452'));
+});
+test('Конвейер: ошибка сети на одном варианте не скрывается как «не найдено»', async () => {
+  const h = harness((u) => { if (u.includes('/api/v3/') && u.includes('0036000291452')) return makeResp(503, {});
+    return makeResp(404, {}); });
+  const r = await h.pipe.lookup('036000291452');
+  assert.strictEqual(r.status, 'error', 'при 503 нельзя сообщать «не найдено»');
+});
+test('searchByName: «молоко» находит продукты, регистр и «ё» не важны', () => {
+  const list = [{ n: 'Яблоко' }, { n: 'Молоко 3,2%' }, { n: 'Кокосовое молоко' }, { n: 'Творожёк' }];
+  const r = Lookup.searchByName(list, 'МОЛОКО');
+  assert.deepStrictEqual(r.map(x => x.n), ['Молоко 3,2%', 'Кокосовое молоко'], 'с начала названия — выше');
+  assert.deepStrictEqual(Lookup.searchByName(list, 'творожек').map(x => x.n), ['Творожёк']);
+});
+test('searchByName: все слова запроса должны встречаться; пустой запрос — пусто', () => {
+  const list = [{ n: 'Майонез «Провансаль» 67%' }, { n: 'Майонез 50%' }];
+  assert.strictEqual(Lookup.searchByName(list, 'майонез 67').length, 1);
+  assert.strictEqual(Lookup.searchByName(list, 'майонез провансаль 50').length, 0);
+  assert.strictEqual(Lookup.searchByName(list, '   ').length, 0);
+});
+
+/* ———————————— встроенная база частых продуктов ———————————— */
+function loadBrowserFile(rel) {
+  const ctx = { window: {} }; ctx.globalThis = ctx;
+  require('vm').runInNewContext(require('fs').readFileSync(path.join(__dirname, '..', rel), 'utf8'), ctx);
+  return ctx.window;
+}
+test('common-foods: все строки корректны (название, неотрицательные числа, ккал ≤ 900, БЖУ ≤ 100 г)', () => {
+  const w = loadBrowserFile('common-foods.js');
+  const lines = String(w.COMMON_FOODS).split('\n').filter(Boolean);
+  assert.ok(lines.length >= 25, 'база должна содержать достаточно продуктов: ' + lines.length);
+  for (const l of lines) {
+    const [n, k, p, f, c, extra] = l.split('|');
+    assert.ok(n && n.trim(), 'пустое название: ' + l);
+    assert.strictEqual(extra, undefined, 'лишнее поле: ' + l);
+    const nums = [k, p, f, c].map(Number);
+    nums.forEach(x => assert.ok(Number.isFinite(x) && x >= 0, 'число: ' + l));
+    assert.ok(nums[0] <= 900, 'ккал: ' + l);
+    assert.ok(nums[1] + nums[2] + nums[3] <= 100.01, 'БЖУ > 100 г: ' + l);
+  }
+});
+test('common-foods: без повторов названий и без штрихкодов (EAN/UPC не назначаются)', () => {
+  const w = loadBrowserFile('common-foods.js');
+  const names = String(w.COMMON_FOODS).split('\n').map(l => l.split('|')[0]);
+  assert.strictEqual(new Set(names).size, names.length, 'есть дубликаты');
+  names.forEach(n => assert.ok(!/\d{8,}/.test(n), 'в названии не должно быть штрихкода: ' + n));
+});
+test('common-foods: ключевые продукты из запроса пользователя есть и ищутся по названию', () => {
+  const w = loadBrowserFile('common-foods.js');
+  const list = String(w.COMMON_FOODS).split('\n').map(l => { const [n, k, p, f, c] = l.split('|'); return { n, k: +k, p: +p, f: +f, c: +c }; });
+  const q = t => Lookup.searchByName(list, t).map(x => x.n);
+  assert.ok(q('молоко').some(n => /Молоко 3,2%/.test(n)), 'молоко');
+  assert.ok(q('майонез').length >= 3, 'майонез: ' + q('майонез'));
+  assert.ok(q('майонез 67').some(n => /Провансаль/.test(n)), 'майонез 67');
+  assert.ok(q('яйцо').some(n => /Яйцо куриное/.test(n)), 'яйцо');
+  assert.ok(q('кефир').length >= 3, 'кефир');
+  assert.ok(q('творог').length >= 2, 'творог');
+  assert.ok(q('сметана').length >= 4, 'сметана');
+  assert.ok(q('гречка').length >= 1, 'гречка');
+  // проверка вычислений: 3,2% молоко, 200 г → 120 ккал
+  const milk = list.find(x => x.n === 'Молоко 3,2%');
+  assert.strictEqual(Core.scaleNutrition(milk, 200).k, 120);
 });
 
 async function run() {

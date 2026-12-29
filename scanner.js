@@ -426,16 +426,102 @@
       <div class="scan-scroll center">
         <div class="empty">
           <div class="e-icon">${ICON.bar}</div>
-          <h3>Продукт не найден</h3>
-          <p>Штрихкод ${esc2(curCode)} пока нет в открытой базе продуктов Open Food Facts. Создайте продукт вручную — он сохранится на этом устройстве, будет работать офлайн и откроется при следующем сканировании.</p>
+          <h3>Штрихкод ${esc2(curCode)} не найден в базе</h3>
+          <p>Открытая база Open Food Facts не знает этот штрихкод. Такое бывает с местными брендами. Найдите продукт по названию — например, «молоко 3,2%» или «майонез» — или создайте его вручную.</p>
           <div class="sheet-actions">
-            <button class="btn btn-pri" data-act="create">Создать продукт вручную</button>
+            <button class="btn btn-pri" data-act="byname">Найти по названию</button>
+            <button class="btn btn-ghost" data-act="create">Создать продукт вручную</button>
             <button class="btn btn-ghost" data-act="rescan">Сканировать ещё</button>
-            <button class="btn btn-ghost" data-act="manual">Ввести другой код</button>
           </div>
         </div>
       </div>
     </div>`);
+  }
+
+  /* ———————————— поиск по названию: локальная база (офлайн) + Open Food Facts ———————————— */
+  let nameFound = [], nameTimer = 0, nameSeq = 0;
+  function localFoods() {
+    const base = typeof BASE !== 'undefined' ? BASE : [];
+    const mine = typeof S !== 'undefined' && S && S.mine ? S.mine : [];
+    return [...mine.map(p => Object.assign({}, p, { mine: true })), ...base];
+  }
+  function showNameSearch() {
+    const canNet = typeof searchOFFsal === 'function';
+    paint(`<div class="scan-panel">
+      ${topbar('Поиск продукта')}
+      <div class="scan-scroll">
+        <p class="sheet-sub">Введите название. Подойдут общие продукты (молоко, яйцо, майонез) и ваши продукты — они работают без интернета.</p>
+        <label class="field"><span>Название</span>
+          <input id="nameInput" class="inp" type="search" autocomplete="off" autocapitalize="sentences" enterkeyhint="search" placeholder="например, молоко 3,2%"></label>
+        <div id="nameResults" class="name-results" aria-live="polite"></div>
+        ${canNet ? `<div class="sheet-actions"><button class="btn btn-ghost" data-act="netname">Искать в Open Food Facts</button></div>` : ''}
+        <div class="sheet-actions"><button class="btn btn-ghost" data-act="backres">К результату сканирования</button></div>
+      </div>
+    </div>`);
+    setTimeout(() => { const i = document.getElementById('nameInput'); if (i) i.focus(); }, 120);
+    renderNameLocal();
+  }
+  function renderNameLocal() {
+    const inp = document.getElementById('nameInput');
+    const box = document.getElementById('nameResults');
+    if (!inp || !box) return;
+    const q = inp.value;
+    if (!Lookup.normName(q)) { box.innerHTML = ''; nameFound = []; return; }
+    // Сначала свои продукты, затем общие (Россия), затем справочник USDA; внутри группы — порядок совпадения
+    const SRC_RANK = { mine: 0, common: 1, base: 2 };
+    nameFound = Lookup.searchByName(localFoods(), q, 30)
+      .map((p, i) => ({ src: p.mine ? 'mine' : (p.common ? 'common' : 'base'), p, i }))
+      .sort((a, b) => SRC_RANK[a.src] - SRC_RANK[b.src] || a.i - b.i)
+      .map(({ src, p }) => ({ src, p }));
+    box.innerHTML = nameRows(nameFound, '');
+  }
+  function nameRows(list, extraNote) {
+    if (!list.length) return `<p class="note">Ничего не найдено в вашей базе и общих продуктах.${extraNote ? ' ' + extraNote : ''}</p>`;
+    return list.map((x, i) => {
+      const p = x.p;
+      const tag = x.src === 'mine' ? 'Ваш продукт' : x.src === 'common' ? 'Общий продукт · ориентировочно' : x.src === 'off' ? 'Open Food Facts' : 'Справочник USDA';
+      return `<button class="name-row" data-act="pickname" data-i="${i}">
+        <span class="nr-name">${esc2(p.n)}</span>
+        <span class="nr-sub">${Math.round(p.k)} ккал · Б ${Core.fmt(p.p)} · Ж ${Core.fmt(p.f)} · У ${Core.fmt(p.c)} на 100 г</span>
+        <span class="nr-src">${esc2(tag)}</span></button>`;
+    }).join('') + (extraNote ? `<p class="note">${esc2(extraNote)}</p>` : '');
+  }
+  async function netNameSearch() {
+    const inp = document.getElementById('nameInput');
+    const box = document.getElementById('nameResults');
+    const q = inp ? inp.value.trim() : '';
+    if (!Lookup.normName(q) || !box) return;
+    const seq = ++nameSeq;
+    box.innerHTML = `<div class="scan-status-line"><span class="spin"></span>Ищем в Open Food Facts…</div>`;
+    try {
+      const r = await searchOFFsal(q, {});
+      if (seq !== nameSeq || !isOpen) return;
+      const off = (r && r.out ? r.out : []).map(p => ({ src: 'off', p }));
+      nameFound = [...nameFound, ...off];
+      box.innerHTML = nameRows(nameFound, off.length ? '' : 'В Open Food Facts по этому запросу ничего не нашлось.');
+    } catch (e) {
+      if (seq !== nameSeq || !isOpen) return;
+      box.innerHTML = nameRows(nameFound, 'Нет связи с Open Food Facts. Общие продукты и ваша база доступны и без интернета.');
+    }
+  }
+  /* Выбор из поиска: продукт без штрихкода, поэтому ккал/БЖУ берутся как есть */
+  function pickName(i) {
+    const x = nameFound[+i];
+    if (!x) return;
+    const p = x.p;
+    const src = x.src === 'mine' ? 'Ваш продукт'
+      : x.src === 'common' ? 'Общий продукт · ориентировочно'
+      : x.src === 'off' ? 'Open Food Facts (поиск по названию)' : 'Справочник USDA';
+    curProd = {
+      code: null, name: p.n, nameRu: null, brand: null, manufacturer: null, image: null,
+      k: +p.k || 0, p: +p.p || 0, f: +p.f || 0, c: +p.c || 0,
+      hasK: true, hasP: true, hasF: true, hasC: true,
+      basis: '100g', serving: null, source: src, sourceUrl: null,
+      complete: 1, suspicious: false, macroPlausible: true, ingredients: null, categories: null,
+      mine: x.src === 'mine', userMod: null
+    };
+    curResult = { status: 'ok' };
+    showProduct(curProd, {});
   }
 
   function showError(res) {
@@ -584,6 +670,7 @@
   function saveEdit(d) {
     const base = curProd;
     const v = d.vals;
+    if (!base.code && !base.mine) return saveNew(d);   // продукт из справочника без штрихкода → личная копия
     if (base.mine) {
       // Свой продукт: правим запись напрямую и обновляем личную базу поиска
       const now = Date.now();
@@ -620,6 +707,10 @@
       case 'add': addToDiary(); break;
       case 'edit': if (curProd) showForm('edit'); break;
       case 'create': showForm('create'); break;
+      case 'byname': showNameSearch(); break;
+      case 'backres': if (curProd) showProduct(curProd, curResult || {}); else showNotFound(); break;
+      case 'netname': netNameSearch(); break;
+      case 'pickname': pickName(b.dataset.i); break;
       case 'saveForm': saveForm(); break;
       case 'formCancel':
         if (curProd) showProduct(curProd, curResult || {});
@@ -648,6 +739,7 @@
     const id = e.target && e.target.id;
     if (id === 'scanGr') recompute();
     else if (id === 'manualInput') { const err = document.getElementById('manualErr'); if (err) err.hidden = true; }
+    else if (id === 'nameInput') { clearTimeout(nameTimer); nameTimer = setTimeout(renderNameLocal, 120); }
   }
   function onKey(e) {
     if (!isOpen) return;
@@ -655,6 +747,7 @@
     if (e.key === 'Enter') {
       if (e.target.id === 'scanGr') { e.preventDefault(); addToDiary(); }
       else if (e.target.id === 'manualInput') { e.preventDefault(); findManual(); }
+      else if (e.target.id === 'nameInput') { e.preventDefault(); netNameSearch(); }
     }
   }
 
