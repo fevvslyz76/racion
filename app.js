@@ -196,35 +196,55 @@ $('#dlgCancel').addEventListener('click',()=>dlgClose(dlgWithInput?null:false));
 $('#dlgIn').addEventListener('keydown',e=>{if(e.key==='Enter')dlgClose(e.target.value.trim())});
 $('#dlg').addEventListener('click',e=>{if(e.target.id==='dlg')dlgClose(dlgWithInput?null:false)});
 
-/* ————— кольцо за день ————— */
-const RING_R=88,RING_C=2*Math.PI*RING_R;
+/* ————— полукруг за день —————
+   Одна полуокружность одной толщины. Длина дуги = калории за день / цель (не больше 100 %).
+   Три сегмента лежат на той же дуге: доля каждого макроса в калориях (белки и углеводы 4 ккал/г,
+   жиры 9 ккал/г). Сумма сегментов равна дуге, поэтому дуга и число на экране всегда совпадают. */
+const GAUGE={w:300,h:186,cx:150,cy:162,r:126,sw:24};
+const GARC=`M ${GAUGE.cx-GAUGE.r} ${GAUGE.cy} A ${GAUGE.r} ${GAUGE.r} 0 0 1 ${GAUGE.cx+GAUGE.r} ${GAUGE.cy}`;
 let lastGauge=null;
+function gaugeSegs(t,G){
+  const frac=G.k>0?Math.min(1,t.k/G.k):0;
+  const parts=[['p',4*t.p],['f',9*t.f],['c',4*t.c]];
+  const sum=parts.reduce((a,x)=>a+x[1],0);
+  if(!(sum>0)||!(frac>0))return[];
+  let start=0;const out=[];
+  for(const[x,kc]of parts){const len=kc/sum*frac*100;if(len>0){out.push({x,start,len});start+=len}}
+  return out;
+}
 function gaugeHTML(t,G){
   const over=t.k>G.k,left=Math.round(G.k-t.k);
-  const pct=G.k>0?Math.min(1,t.k/G.k):0;
-  const mac=x=>{const f=Math.min(1,t[x]/(G[x]||1)),o=t[x]>G[x];
-    return `<div class="mrow"><div class="mrow-top"><span class="mrow-n">${N[x]}</span><span class="mrow-v">${r(t[x])}<small> / ${r(G[x])} г</small></span></div><div class="mbar"><i class="${o?'over':''}" style="background:var(--c-${x});transform:scaleX(${f.toFixed(4)})"></i></div></div>`};
+  const segs=gaugeSegs(t,G);
+  const segEls=segs.map(s=>`<path class="g-seg" d="${GARC}" pathLength="100" stroke="var(--c-${s.x})" stroke-dasharray="0 100" stroke-dashoffset="${(-s.start).toFixed(3)}" data-len="${s.len.toFixed(3)}"/>`).join('');
+  const mac=x=>{
+    const l=G[x]-t[x],o=l<0;
+    return `<div class="mcol"><span class="mc-name"><span class="mc-dot" style="background:var(--c-${x})"></span>${N[x]}</span><b class="mc-v">${r(t[x])} г</b><span class="mc-s${o?' over':''}">${o?'+'+r(-l)+' г сверх':'из '+r(G[x])+' г'}</span></div>`;
+  };
   lastGauge=true;
   return `<section class="summary rise" style="--i:1" id="gaugeCard" aria-label="Калории и БЖУ за день">
-    <div class="ring-wrap">
-      <svg class="ring" viewBox="0 0 200 200" role="img" aria-label="Калории ${Math.round(t.k)} из ${r(G.k)}">
-        <circle class="ring-track" cx="100" cy="100" r="${RING_R}" stroke-width="12"/>
-        <circle class="ring-fill${over?' over':''}" id="ringFill" cx="100" cy="100" r="${RING_R}" stroke-width="12" data-to="${(RING_C*(1-pct)).toFixed(2)}" style="stroke-dasharray:${RING_C.toFixed(2)};stroke-dashoffset:${RING_C.toFixed(2)}"/>
+    <div class="gauge">
+      <svg viewBox="0 0 ${GAUGE.w} ${GAUGE.h}" role="img" aria-label="Калории ${Math.round(t.k)} из ${r(G.k)}. Белки ${r(t.p)} г, жиры ${r(t.f)} г, углеводы ${r(t.c)} г">
+        <path class="g-track" d="${GARC}" pathLength="100"/>
+        ${segEls}
       </svg>
-      <div class="ring-center">
+      <div class="gauge-center">
         <div class="gauge-kcal num" id="gaugeNum">${Math.round(t.k)}</div>
         <div class="gauge-lab">ккал сегодня</div>
-        <div class="gauge-sub${over?' over':''}">${over?`превышение ${Math.abs(left)}`:`осталось ${left}`} · цель ${r(G.k)}</div>
+        <div class="gauge-sub"><span>цель ${r(G.k)} ккал</span><span class="${over?'over':''}">${over?`превышение ${Math.abs(left)} ккал`:`осталось ${left} ккал`}</span></div>
       </div>
     </div>
-    <div class="mrows">${mac('p')}${mac('f')}${mac('c')}</div>
+    <div class="mcols">${mac('p')}${mac('f')}${mac('c')}</div>
   </section>`;
 }
-function animateGauge(data){
-  const el=$('#ringFill');if(!el||!data)return;
-  const to=el.dataset.to;
-  if(REDUCED()){el.style.strokeDashoffset=to;return}
-  requestAnimationFrame(()=>{el.style.strokeDashoffset=to});
+/* Плавное появление дуги от нуля. Длины сегментов уже в данных (data-len). */
+function animateGauge(){
+  const segs=[...document.querySelectorAll('#gaugeCard .g-seg')];
+  if(!segs.length)return;
+  const apply=k=>segs.forEach(el=>{const len=(+el.dataset.len)*k;el.setAttribute('stroke-dasharray',`${len.toFixed(3)} ${(100-len).toFixed(3)}`)});
+  if(REDUCED()){apply(1);return}
+  const t0=performance.now(),dur=850;
+  const step=now=>{const p=Math.min(1,(now-t0)/dur),e=1-Math.pow(1-p,3);apply(e);if(p<1)requestAnimationFrame(step)};
+  requestAnimationFrame(step);
 }
 
 /* ————— дневник ————— */
@@ -582,7 +602,7 @@ function search(){
   ${mealSeg}
   <div class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg><input id="q" class="inp" type="search" placeholder="Найти продукт" aria-label="Найти продукт" enterkeyhint="search" autocomplete="off" autocapitalize="off" value="${esc(query)}"></div>
   <button class="btn btn-pri scan-entry" data-a="scan" aria-label="Сканировать штрихкод"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>Сканировать штрихкод</button>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+  <div class="pair2">
     <button class="btn btn-ghost" data-a="net" id="netBtn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg>В интернете</button>
     <button class="btn btn-ghost" data-a="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Свой продукт</button>
   </div>
@@ -631,7 +651,7 @@ function card(p,g,e){
     :`<div class="sheet-actions">
         <button class="btn btn-pri" data-a="now">Добавить в дневник</button>
         <div class="row2">
-          <button class="btn btn-ghost" data-a="more">Добавить и выбрать ещё</button>
+          <button class="btn btn-ghost" data-a="more">Добавить и ещё</button>
           ${p.items?btn('parts','По ингредиентам','','btn btn-ghost'):`<button class="btn btn-ghost" data-a="fav">${fav?'Убрать из избранного':'В избранное'}</button>`}
         </div>
         ${p.mine&&!p.items?`<button class="btn btn-ghost" data-a="new" data-i="1">Изменить продукт</button>`:''}
