@@ -538,6 +538,16 @@ function render(keepScroll=false){
   if(keepScroll)requestAnimationFrame(()=>scrollTo(0,y));
 }
 
+/* ————— сканер штрихкодов: код грузится только при первом открытии ————— */
+let _scanLoad=null;
+function loadScanner(){
+  if(window.openBarcodeScanner)return Promise.resolve();
+  if(_scanLoad)return _scanLoad;
+  const load=src=>new Promise((ok,no)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=()=>no(new Error(src));document.head.appendChild(e)});
+  _scanLoad=load('barcode-core.js').then(()=>load('product-lookup.js')).then(()=>load('scanner.js')).catch(err=>{_scanLoad=null;throw err});
+  return _scanLoad;
+}
+
 /* ————— нижний лист: открытие/закрытие ————— */
 let sheetFrom='search';
 function openSheet(h){
@@ -579,6 +589,7 @@ function search(){
   openSheet(`<div class="sheet-head"><h2>Добавить еду</h2>${btn('x','<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>','','ibtn')}</div>
   ${mealSeg}
   <div class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg><input id="q" class="inp" type="search" placeholder="Найти продукт" aria-label="Найти продукт" enterkeyhint="search" autocomplete="off" autocapitalize="off" value="${esc(query)}"></div>
+  <button class="btn btn-pri scan-entry" data-a="scan" aria-label="Сканировать штрихкод"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>Сканировать штрихкод</button>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
     <button class="btn btn-ghost" data-a="net" id="netBtn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg>В интернете</button>
     <button class="btn btn-ghost" data-a="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Свой продукт</button>
@@ -887,6 +898,7 @@ const A={
   undo:()=>{try{S.days=JSON.parse($('#toast').dataset.b||'{}')}catch(e){S.days={}}$('#toast').hidden=true;save();render()},
   sug:x=>{query=x;const q=$('#q');if(q){q.value=x;results()}},
   net:()=>{net()},
+  scan:()=>{loadScanner().then(()=>window.openBarcodeScanner&&window.openBarcodeScanner()).catch(()=>alertDlg('Сканер недоступен','Не удалось загрузить модуль сканирования. Проверьте подключение и попробуйте ещё раз. Продукты можно добавить вручную через «Свой продукт».'))},
   new:i=>{const fromProf=false;form(i?sel:{},fromProf)},
   pick:i=>{const p=found[+i];if(!p)return;card(p,lastq(p)||(p.items?Math.round(p.items.reduce((a,e)=>a+e.g,0)*100)/100:100))},
   quick:i=>{const p=found[+i];if(!p)return;basket.push({...p,g:lastq(p),u:unit(p),meal});push(basket);done()},
@@ -1074,8 +1086,12 @@ addEventListener('touchend',e=>{
 /* ————— хранилище (та же БД, ключ и версия — миграции не требуется) ————— */
 let _dbReq;
 try{
-  _dbReq=indexedDB.open('racion',1);
-  _dbReq.onupgradeneeded=()=>_dbReq.result.createObjectStore('kv');
+  _dbReq=indexedDB.open('racion',2);
+  _dbReq.onupgradeneeded=()=>{ /* миграция v1→v2: только добавляем недостающее, ничего не удаляем */
+    const d=_dbReq.result;
+    if(!d.objectStoreNames.contains('kv'))d.createObjectStore('kv');
+    if(!d.objectStoreNames.contains('products'))d.createObjectStore('products',{keyPath:'code'});
+  };
   _dbReq.onerror=()=>{$('#v').innerHTML='<div class="empty"><h3>Не удалось открыть хранилище</h3><p>Отключите частный доступ в браузере и обновите страницу.</p></div>'};
   _dbReq.onsuccess=()=>{
     db=_dbReq.result;
