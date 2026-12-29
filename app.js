@@ -86,9 +86,11 @@ const ACCENTS={
   blue:{label:'Синий',light:{ac:'#1F6FEB',ac2:'#3B82F6',on:'#FFFFFF'},dark:{ac:'#6CB2FF',ac2:'#93C5FF',on:'#0A2A52'}}
 };
 const ACCENT_IDS=Object.keys(ACCENTS);
+const uid=()=>(typeof crypto!=='undefined'&&crypto.randomUUID)?crypto.randomUUID():'id'+Date.now().toString(36)+Math.random().toString(36).slice(2,10);
 function migrate(raw){
   const S={...DEFAULTS,...(raw||{})};
   S.days=(raw&&raw.days&&typeof raw.days==='object')?raw.days:{};
+  for(const d in S.days)S.days[d]=(Array.isArray(S.days[d])?S.days[d]:[]).map(e=>e&&e.id?e:{...e,id:uid()}); /* записи старых версий без id */
   S.mine=Array.isArray(raw&&raw.mine)?raw.mine:[];
   S.fav=Array.isArray(raw&&raw.fav)?raw.fav:[];
   S.recent=Array.isArray(raw&&raw.recent)?raw.recent:[];
@@ -112,6 +114,7 @@ let S=migrate(null);
 let db=null,today=iso(new Date()),day=today,tab=0,profPage=null;
 let meal=0,basket=[],found=[],sel=null,edit=null;
 let statPeriod='week',statDay=today,statMetric='k';
+let statFrom=shift(today,-29),statTo=today;
 let last='',timer=null,oldPct=0;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
 const num=s=>{s=String(s).trim().replace(',','.');return /^(\d+\.?\d*|\.\d+)$/.test(s)?Math.min(+s,1e5):0};
@@ -124,11 +127,6 @@ const list=(d=day)=>S.days[d]||[];
 const macros=t=>`Б ${r(t.p)} · Ж ${r(t.f)} · У ${r(t.c)}`;
 const unit=p=>p.u||(/^(напиток|алкоголь|сок|молоко|кефир|чай|кофе|вода)(?![а-я])/i.test(p.n||'')&&!/сух|порош|сгущ|концентр/i.test(p.n||'')?'мл':'г');
 const lastq=p=>S.recent.find(x=>x.n==p.n)?.q;
-function save(){
-  if(!db)return;
-  try{const tx=db.transaction('kv','readwrite');tx.objectStore('kv').put(S,'s');
-    tx.onerror=tx.onabort=()=>alertDlg('Не удалось сохранить данные','Проверьте, что браузеру разрешено хранить данные, и попробуйте ещё раз.');}catch(e){}
-}
 const btn=(a,t,i='',c='')=>`<button data-a="${a}" data-i="${i}"${c?` class="${c}"`:''}>${t}</button>`;
 const mark=()=>{S.backup=iso(new Date());save()};
 const anim=x=>{if(REDUCED())return;const v=$('#v');if(v&&v.animate)v.animate([{opacity:.35,transform:`translateX(${x}px)`},{opacity:1,transform:'none'}],{duration:240,easing:'cubic-bezier(.2,.8,.2,1)'})};
@@ -198,69 +196,35 @@ $('#dlgCancel').addEventListener('click',()=>dlgClose(dlgWithInput?null:false));
 $('#dlgIn').addEventListener('keydown',e=>{if(e.key==='Enter')dlgClose(e.target.value.trim())});
 $('#dlg').addEventListener('click',e=>{if(e.target.id==='dlg')dlgClose(dlgWithInput?null:false)});
 
-/* ————— спидометр: ОДНА дуга, три сегмента на ней —————
-   Один и тот же path «d» для трека и всех трёх заливок. Сегменты — трети длины дуги
-   (0–33.3% белки, 33.3–66.6% жиры, 66.6–100% углеводы); заливка сегмента —
-   dasharray по его доле прогресса со сдвигом dashoffset в начало своей трети.
-   Радиус, толщина и геометрия у всех общие — это одна дуга, а не три линии. */
-let gaugeRAF=null,gaugeShown={p:0,f:0,c:0},gaugeShownKcal=0,lastGauge=null;
-const GAUGE={cx:180,cy:170,r:146,sw:30};
-const GARC=`M ${GAUGE.cx-GAUGE.r} ${GAUGE.cy} A ${GAUGE.r} ${GAUGE.r} 0 0 1 ${GAUGE.cx+GAUGE.r} ${GAUGE.cy}`;
-const SEG_START={p:0,f:100/3,c:200/3};
+/* ————— кольцо за день ————— */
+const RING_R=88,RING_C=2*Math.PI*RING_R;
+let lastGauge=null;
 function gaugeHTML(t,G){
-  const frac=x=>Math.max(0,Math.min(1,x));
-  const targets={p:frac(t.p/(G.p||1)),f:frac(t.f/(G.f||1)),c:frac(t.c/(G.c||1))};
-  const overK=t.k>G.k,left=Math.round(G.k-t.k);
-  const segPath=x=>`<path class="gauge-seg gauge-seg-${x}" data-seg="${x}" d="${GARC}" stroke-width="${GAUGE.sw}" pathLength="100" stroke-dasharray="0 100" stroke-dashoffset="${-SEG_START[x]}"/>`;
-  const mm=(x,pos)=>{const l=G[x]-t[x],over=l<0;
-    return `<div class="macro-map-item" style="left:${pos}%"><div class="mc-name"><span class="mc-dot" style="background:var(--c-${x})"></span>${N[x]}</div><div class="mc-val">${r(t[x])} <small>г</small></div><div class="mc-sub${over?' over':''}">из ${r(G[x])} г · ${over?('+'+r(Math.abs(l))):('осталось '+r(l))}</div></div>`};
-  const h=`<section class="gauge-zone rise" style="--i:1" id="gaugeCard" aria-label="Калории и БЖУ за день">
-    <div class="gauge-wrap">
-      <div style="position:relative">
-        <svg viewBox="0 0 360 196" role="img" aria-label="Калории ${Math.round(t.k)} из ${r(G.k)}. Белки ${r(t.p)} из ${r(G.p)} г, жиры ${r(t.f)} из ${r(G.f)} г, углеводы ${r(t.c)} из ${r(G.c)} г">
-          <path class="gauge-track" d="${GARC}" stroke-width="${GAUGE.sw}" stroke-linecap="round"/>
-          ${segPath('p')}${segPath('f')}${segPath('c')}
-        </svg>
-        <div class="gauge-center">
-          <div class="gauge-kcal num" id="gaugeNum">${Math.round(t.k)}</div>
-          <div class="gauge-lab">ккал сегодня</div>
-          <div class="gauge-sub${overK?' over':''}">${overK?`цель ${r(G.k)} ккал · превышение на ${Math.abs(left)}`:`цель ${r(G.k)} ккал · осталось ${left}`}</div>
-        </div>
+  const over=t.k>G.k,left=Math.round(G.k-t.k);
+  const pct=G.k>0?Math.min(1,t.k/G.k):0;
+  const mac=x=>{const f=Math.min(1,t[x]/(G[x]||1)),o=t[x]>G[x];
+    return `<div class="mrow"><div class="mrow-top"><span class="mrow-n">${N[x]}</span><span class="mrow-v">${r(t[x])}<small> / ${r(G[x])} г</small></span></div><div class="mbar"><i class="${o?'over':''}" style="background:var(--c-${x});transform:scaleX(${f.toFixed(4)})"></i></div></div>`};
+  lastGauge=true;
+  return `<section class="summary rise" style="--i:1" id="gaugeCard" aria-label="Калории и БЖУ за день">
+    <div class="ring-wrap">
+      <svg class="ring" viewBox="0 0 200 200" role="img" aria-label="Калории ${Math.round(t.k)} из ${r(G.k)}">
+        <circle class="ring-track" cx="100" cy="100" r="${RING_R}" stroke-width="12"/>
+        <circle class="ring-fill${over?' over':''}" id="ringFill" cx="100" cy="100" r="${RING_R}" stroke-width="12" data-to="${(RING_C*(1-pct)).toFixed(2)}" style="stroke-dasharray:${RING_C.toFixed(2)};stroke-dashoffset:${RING_C.toFixed(2)}"/>
+      </svg>
+      <div class="ring-center">
+        <div class="gauge-kcal num" id="gaugeNum">${Math.round(t.k)}</div>
+        <div class="gauge-lab">ккал сегодня</div>
+        <div class="gauge-sub${over?' over':''}">${over?`превышение ${Math.abs(left)}`:`осталось ${left}`} · цель ${r(G.k)}</div>
       </div>
-      <div class="macro-map">${mm('p',15)}${mm('f',50)}${mm('c',85)}</div>
     </div>
+    <div class="mrows">${mac('p')}${mac('f')}${mac('c')}</div>
   </section>`;
-  lastGauge={t:{...t},G:{...G},targets};
-  return h;
 }
 function animateGauge(data){
-  if(!data)return;
-  const {targets,t,G}=data;
-  const els={p:document.querySelector('[data-seg="p"]'),f:document.querySelector('[data-seg="f"]'),c:document.querySelector('[data-seg="c"]')};
-  const numEl=$('#gaugeNum'),card=$('#gaugeCard');
-  if(!els.p){gaugeShown={...targets};gaugeShownKcal=t.k;return}
-  const from={...gaugeShown},to={...targets},fromK=gaugeShownKcal,toK=t.k;
-  const draw=p=>{
-    ['p','f','c'].forEach(x=>{
-      const f=from[x]+(to[x]-from[x])*p;
-      els[x].setAttribute('stroke-dasharray',`${(Math.max(0,f)*100/3).toFixed(2)} 100`);
-      els[x].setAttribute('stroke-opacity',f<0.003?'0':'1');
-    });
-    if(numEl)numEl.textContent=Math.round(fromK+(toK-fromK)*p);
-  };
-  if(REDUCED()){draw(1);gaugeShown={...to};gaugeShownKcal=toK;return}
-  if(gaugeRAF)cancelAnimationFrame(gaugeRAF);
-  const t0=performance.now(),dur=700;
-  const step=now=>{
-    const p=Math.min(1,(now-t0)/dur),e=1-Math.pow(1-p,3);
-    draw(e);
-    if(p<1)gaugeRAF=requestAnimationFrame(step);
-    else{
-      gaugeShown={...to};gaugeShownKcal=toK;
-      if(card&&toK>=G.k&&G.k>0&&toK>0){card.classList.remove('flash-goal');void card.offsetWidth;card.classList.add('flash-goal')}
-    }
-  };
-  gaugeRAF=requestAnimationFrame(step);
+  const el=$('#ringFill');if(!el||!data)return;
+  const to=el.dataset.to;
+  if(REDUCED()){el.style.strokeDashoffset=to;return}
+  requestAnimationFrame(()=>{el.style.strokeDashoffset=to});
 }
 
 /* ————— дневник ————— */
@@ -340,8 +304,9 @@ function emptyState(title,text,btnHtml=''){
 }
 function renderStats(){
   const ptabs=`<div class="ptabs" role="tablist" aria-label="Период">
-    ${[['day','День'],['week','Неделя'],['month','Месяц']].map(([v,l])=>`<button data-a="sper" data-i="${v}" class="${statPeriod==v?'on':''}" role="tab" aria-selected="${statPeriod==v}">${l}</button>`).join('')}</div>`;
+    ${[['day','День'],['week','Неделя'],['month','Месяц'],['range','История']].map(([v,l])=>`<button data-a="sper" data-i="${v}" class="${statPeriod==v?'on':''}" role="tab" aria-selected="${statPeriod==v}">${l}</button>`).join('')}</div>`;
   let h=`<h1>Статистика</h1>${ptabs}`;
+  if(statPeriod==='range')return h+rangeHTML();
   if(statPeriod==='day'){
     const t=daySum(statDay),G=S.goals,pct=G.k?Math.round(t.k/G.k*100):0,over=t.k>G.k;
     const left=Math.round(Math.abs(G.k-t.k));
@@ -409,6 +374,20 @@ function renderStats(){
   return h;
 }
 
+/* ————— история за период: список дней, нажатие открывает день в дневнике ————— */
+function rangeHTML(){
+  let a=statFrom,b=statTo;if(a>b)[a,b]=[b,a];
+  const ds=[];for(let d=b;d>=a&&ds.length<400;d=shift(d,-1))ds.push(d);
+  const logged=ds.filter(hasDay);
+  const tot=logged.reduce((s,d)=>{const t=daySum(d);K.forEach(x=>s[x]+=t[x]);return s},{k:0,p:0,f:0,c:0});
+  const avg=logged.length?tot.k/logged.length:0,hits=logged.filter(goalHitK).length;
+  const dateIn=(id,v,lab)=>`<label class="rg-field"><span>${lab}</span><input type="date" id="${id}" value="${v}" max="${today}"></label>`;
+  return `<div class="rg-row rise" style="--i:1">${dateIn('hfrom',a,'С')}${dateIn('hto',b,'По')}</div>
+  <div class="stat-blocks rise" style="--i:2">${sblk(Math.round(avg),'В среднем в день',`${logged.length} из ${ds.length} дн.`,'ккал')}${sblk(Math.round(tot.k),'Всего за период',`${logged.length} дн. с записями`,'ккал')}${sblk(hits,'Дней в цели',logged.length?`из ${logged.length}`:'нет записей','')}</div>
+  <div class="sec-title">По дням</div>
+  ${logged.length?`<div class="hist-list">${logged.map(d=>{const t=daySum(d),hit=goalHitK(d);return `<button class="hist-row" data-a="histday" data-i="${d}"><span class="hr-main"><span class="hr-date">${new Date(d+'T12:00').toLocaleDateString('ru',{weekday:'short',day:'numeric',month:'short'})}</span><span class="hr-mac">${macros(t)}</span></span><span class="hr-k">${Math.round(t.k)}<small> ккал</small>${hit?`<span class="check-ok">${svgCheck}</span>`:''}</span></button>`}).join('')}</div>`:emptyState('За этот период нет записей','Выберите другие даты или добавьте еду в дневник.')}`;
+}
+
 /* ————— профиль ————— */
 function profBack(title){
   return `<div class="back-row">${btn('profback','<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Профиль','','back-btn')}</div><div class="page-title">${title}</div>`;
@@ -466,18 +445,28 @@ function renderProfile(){
     :emptyState('Своих продуктов пока нет','Создавайте продукты и рецепты через кнопку «+» в дневнике — они появятся здесь.',`<button class="btn btn-ghost" data-a="gotoadd">Добавить еду</button>`)}`;
   }
   if(profPage==='data'){
+    const si=storeInfo,mb=n=>n>=1e6?(n/1e6).toFixed(1)+' МБ':Math.max(1,Math.round(n/1e3))+' КБ';
+    const prot=si?(si.persisted===true?'Браузер не удалит данные сам':si.persisted===false?'Браузер может очистить данные при нехватке места':'Защита недоступна в этом браузере'):'Проверяется…';
+    const used=si&&si.usage?` · занято ${mb(si.usage)}`:'';
     return profBack('Данные и резервная копия')+`
+    <div class="sec-title">Файл копии</div>
     <div class="drows rise" style="--i:1">
-      <button class="drow" data-a="exp"><span><span class="l-lab">Сохранить копию</span><span class="l-sub">все записи, цели и настройки в JSON</span></span><span class="l-val">${chev}</span></button>
-      <label class="drow file-btn"><span><span class="l-lab">Восстановить из копии</span><span class="l-sub">заменит текущие данные файлом копии</span></span><span class="l-val">${chev}</span><input type="file" id="imp" accept=".json,application/json"></label>
+      <button class="drow" data-a="exp"><span><span class="l-lab">Сохранить копию в файл</span><span class="l-sub">все записи, продукты, цели и настройки · JSON</span></span><span class="l-val">${chev}</span></button>
+      <label class="drow file-btn"><span><span class="l-lab">Восстановить из файла</span><span class="l-sub">текущие данные заменяются; перед заменой они сохранятся в копиях</span></span><span class="l-val">${chev}</span><input type="file" id="imp" accept=".json,application/json"></label>
     </div>
-    <p class="note">${S.backup?('Последняя копия сохранена: '+fmtDate(S.backup)+'. '):''}Копии старых версий приложения тоже подходят для восстановления.</p>
+    <p class="note">${S.backup?('Последний файл сохранён: '+fmtDate(S.backup)+'. '):''}Файлы копий старых версий тоже подходят.</p>
+    <div class="sec-title">Копии в браузере</div>
+    <div class="drows"><button class="drow" data-a="bkmake"><span><span class="l-lab">Создать копию сейчас</span><span class="l-sub">хранится в этом браузере, последние ${BK_MAX}</span></span><span class="l-val">${chev}</span></button></div>
+    <div class="drows" id="bkList"><div class="drow"><span class="l-sub">Загрузка…</span></div></div>
+    <p class="note">Копия создаётся раз в сутки, а также перед удалением записи, заменой из файла и очисткой данных. Копии лежат в этом же браузере, поэтому файл копии всё равно стоит сохранять.</p>
+    <div class="sec-title">Хранилище</div>
+    <div class="drows"><div class="drow"><span style="min-width:0"><span class="l-lab">Защита от очистки</span><span class="l-sub">${prot}${used}</span></span></div></div>
     <div class="sec-title">Онлайн-поиск</div>
     <label class="field"><span>Ключ USDA API <span class="m">(необязательно)</span></span><input class="inp" id="key" value="${esc(S.usda)}" placeholder="Только для англ. запросов в USDA" autocomplete="off"></label>
     <p class="m" style="font-size:13px;line-height:1.55">Без ключа поиск идёт через Open Food Facts. С ключом англоязычные запросы сначала пробуют USDA, а при неудаче — Open Food Facts.</p>
     <div class="sec-title">Опасная зона</div>
     <div class="drows"><button class="drow danger" data-a="wipe"><span class="l-lab">Удалить все данные</span></button></div>
-    <p class="note">Данные хранятся только в этом браузере на этом устройстве. Очистка данных браузера удалит их, поэтому держите резервную копию.</p>`;
+    <p class="note">Записи, продукты и настройки будут удалены. Последняя копия останется в разделе «Копии в браузере» и её можно восстановить.</p>`;
   }
   if(profPage==='about'){
     return profBack('О приложении')+`
@@ -528,7 +517,7 @@ const NAV_ICONS=[
 function render(keepScroll=false){
   applyAppearance();
   const y=keepScroll?scrollY:0;
-  let h=tab==0?renderDiary():tab==1?renderStats():renderProfile();
+  let h=!storeOK?storeErrHTML():tab==0?renderDiary():tab==1?renderStats():renderProfile();
   $('#v').innerHTML=h;
   last=JSON.stringify(S.days);
   const tabBtn=(i,l)=>`<button class="tab${tab==i?' on':''}" data-a="tab" data-i="${i}"${tab==i?' aria-current="page"':''}>${NAV_ICONS[i]}${l}</button>`;
@@ -536,6 +525,7 @@ function render(keepScroll=false){
     +`<button class="nav-add" data-a="fab" aria-label="Добавить еду"><span class="nav-add-c"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></button>`
     +tabBtn(2,'Профиль');
   if(tab==0)requestAnimationFrame(()=>animateGauge(lastGauge));
+  if(tab==2&&profPage==='data'&&storeOK)fillBackups();
   if(keepScroll)requestAnimationFrame(()=>scrollTo(0,y));
 }
 
@@ -564,6 +554,7 @@ function closeSheet(instant=false){
   const sh=$('#sh');
   document.body.style.overflow='';
   basket=[];
+  if(pendingReload)setTimeout(()=>{pendingReload=false;reloadFromStore()},320);
   if(instant||REDUCED()){sh.hidden=true;sh.classList.remove('closing');return}
   sh.classList.add('closing');
   setTimeout(()=>{sh.hidden=true;sh.classList.remove('closing')},270);
@@ -696,7 +687,7 @@ function updateKhint(){
 }
 
 /* ————— добавление в дневник ————— */
-const push=(a,d=day)=>{S.days[d]=[...list(d),...a.map(e=>({n:e.n,k:+e.k||0,p:+e.p||0,f:+e.f||0,c:+e.c||0,g:+e.g||0,meal:e.meal??meal,u:e.u,id:crypto.randomUUID()}))]};
+const push=(a,d=day)=>{S.days[d]=[...list(d),...a.map(e=>({n:e.n,k:+e.k||0,p:+e.p||0,f:+e.f||0,c:+e.c||0,g:+e.g||0,meal:e.meal??meal,u:e.u,id:uid()}))]};
 function done(){
   const b=last;save();closeSheet();render();navigator.vibrate?.(15);
   const t=$('#toast');t.hidden=false;t.innerHTML='Дневник обновлён'+btn('undo','Отменить','');
@@ -936,13 +927,14 @@ const A={
   },
   ent:id=>{const e=list().find(e=>e.id==id);if(e)card(e,e.g,e)},
   upd:async()=>{const g=num($('#gr').value);if(!g){await alertDlg('Количество','Введите количество больше нуля.');return}edit.g=g;edit.meal=+$('#ml').value;done()},
-  del:()=>{S.days[day]=list().filter(e=>e!==edit);done()},
+  del:()=>{snapshot('before-delete');S.days[day]=list().filter(e=>e!==edit);done()},
   rep:i=>{const d=Object.keys(S.days).filter(d=>d<day&&list(d).some(e=>e.meal==i)).sort().pop();if(!d)return;push(list(d).filter(e=>e.meal==i));done()},
   copy:async()=>{const a=list(shift(day,-1));if(!a.length){await alertDlg('Вчерашний день пуст','За вчера записей не было.');return}if(!list().length||await confirmDlg('Скопировать вчера?','Вчерашние записи добавятся к уже имеющимся сегодня.','Добавить',false)){push(a);done()}},
   edm:i=>{formProf=true;form(S.mine[+i],true)},
   delm:async i=>{
     const p=S.mine[+i];if(!p)return;
     if(await confirmDlg('Удалить продукт?',`«${p.n}» будет удалён из ваших продуктов.`,'Удалить')){
+      snapshot('before-delete');
       S.mine.splice(+i,1);save();render(true);
     }
   },
@@ -959,6 +951,7 @@ const A={
   },
   drop:async()=>{
     if(await confirmDlg('Удалить продукт?',`«${sel.n}» будет удалён.`,'Удалить')){
+      snapshot('before-delete');
       for(const k of['mine','fav','recent'])S[k]=S[k].filter(x=>x.n!=sel.n);
       save();search();
     }
@@ -983,6 +976,10 @@ const A={
   appmode:i=>{S.appearance.mode=i;save();applyAppearance();render(true)},
   accent:i=>{S.appearance.accent=i;save();applyAppearance();render(true)},
   noop:()=>{},
+  reload:()=>location.reload(),
+  histday:i=>{day=i;tab=0;profPage=null;render();scrollTo(0,0);pageIn()},
+  bkmake:async()=>{const ok=await snapshot('manual');flash(ok?'Копия создана':'Не удалось создать копию');fillBackups()},
+  bkrestore:i=>restoreBackup(i),
   exp:()=>{
     const payload=JSON.stringify(S);
     const file=new File([payload],`racion-${iso(new Date())}.json`,{type:'application/json'});
@@ -992,11 +989,10 @@ const A={
     }else download();
   },
   wipe:async()=>{
-    if(!await confirmDlg('Удалить все данные?','Дневник, продукты, рецепты и настройки будут удалены без возможности восстановления. Сначала сохраните копию, если она нужна.','Удалить всё'))return;
-    try{if(db){db.close();db=null}}catch(e){}
-    const req=indexedDB.deleteDatabase('racion');
-    req.onsuccess=req.onerror=req.onblocked=()=>location.reload();
-    setTimeout(()=>location.reload(),1200);
+    if(!await confirmDlg('Удалить все данные?','Записи, продукты и настройки будут удалены. Последняя копия останется в разделе «Копии в браузере» — её можно восстановить.','Удалить всё'))return;
+    await snapshot('before-wipe');
+    try{await clearStores()}catch(e){await alertDlg('Не удалось удалить данные','Попробуйте ещё раз.');return}
+    location.reload();
   }
 };
 /* форма из профиля помечается отдельно (кнопка «Изменить» в списке) */
@@ -1037,15 +1033,17 @@ onchange=async e=>{
   if(t.id=='customAc'){S.appearance.accent='custom';S.appearance.custom=t.value;save();applyAppearance();render(true);return}
   if(t.id=='imp'){
     const f=t.files&&t.files[0];if(!f)return;
-    try{
-      const j=JSON.parse(await f.text());
-      if(!j||(j.v!=1&&j.v!=2)||!j.days||typeof j.days!=='object'||!j.goals||!Array.isArray(j.mine))throw 0;
-      if(!await confirmDlg('Заменить текущие данные?','Все текущие записи и настройки будут заменены содержимым этой копии.','Восстановить',false))return;
-      S=migrate(j);$('#toast').hidden=true;profPage=null;save();render();scrollTo(0,0);
-    }catch(err){await alertDlg('Неподходящий файл','Это не файл копии приложения Рацион, или он повреждён.')}
-    t.value='';
+    let next;
+    try{next=migrate(checkBackup(JSON.parse(await f.text())))}
+    catch(err){t.value='';await alertDlg('Неподходящий файл',err.message==='version'?'Эта копия сделана в неизвестной версии приложения.':'Это не файл копии приложения Рацион, или он повреждён. Данные не изменены.');return}
+    if(!await confirmDlg('Заменить текущие данные?',`В копии ${countEntries(next)} зап. Текущие данные будут заменены. Перед заменой они сохранятся в копиях.`,'Восстановить',false)){t.value='';return}
+    await snapshot('before-import');
+    S=next;save();$('#toast').hidden=true;render();flash('Данные восстановлены из файла');t.value='';
     return;
   }
+  if(t.id=='hfrom'){if(t.value)statFrom=t.value;render(true);return}
+  if(t.id=='hto'){if(t.value)statTo=t.value;render(true);return}
+
 };
 onkeydown=e=>{
   if(e.key=='Escape'){
@@ -1056,15 +1054,7 @@ onkeydown=e=>{
   if(e.key=='Enter'&&e.target.id=='gr'){const p=$('#box .btn-pri');if(p)p.click()}
 };
 $('#sh').addEventListener('click',e=>{if(e.target.id=='sh')A.x()});
-addEventListener('click',e=>{if(e.target.id=='dp'||e.target.id=='sdp')try{e.target.showPicker()}catch(err){}});
-document.onvisibilitychange=()=>{
-  const n=iso(new Date());
-  if(!document.hidden&&n!=today){
-    if(day==today)day=n;
-    if(statDay==today)statDay=n;
-    today=n;render();
-  }
-};
+addEventListener('click',e=>{if(['dp','sdp','hfrom','hto'].includes(e.target.id))try{e.target.showPicker()}catch(err){}});
 matchMedia('(prefers-color-scheme:dark)').onchange=()=>{applyAppearance();render(true)};
 const fitViewport=()=>{
   const vv=visualViewport,sh=$('#sh');if(!vv||!sh)return;
@@ -1084,28 +1074,172 @@ addEventListener('touchend',e=>{
   else if(tab==0&&db&&Math.abs(x)>80&&Math.abs(y)<40)A.day(x<0?1:-1);
 },{passive:true});
 
-/* ————— хранилище (та же БД, ключ и версия — миграции не требуется) ————— */
-let _dbReq;
-try{
-  _dbReq=indexedDB.open('racion',2);
-  _dbReq.onupgradeneeded=()=>{ /* миграция v1→v2: только добавляем недостающее, ничего не удаляем */
-    const d=_dbReq.result;
+/* ————— хранилище: IndexedDB «racion» v3 —————
+   kv/s — рабочие данные (одна запись). products — кэш сканера.
+   backups — снимки данных, которые не трогаются при очистке рабочих данных.
+   Миграция v2→v3 только добавляет хранилище backups; существующие не удаляются.
+   Пока данные не прочитаны, сохранение заблокировано: пустой дневник никогда
+   не записывается поверх настоящих данных. */
+const BK_MAX=20;
+const REASON={auto:'Ежедневная',manual:'Создана вручную','before-delete':'Перед удалением записи','before-import':'Перед заменой из файла','before-restore':'Перед восстановлением','before-wipe':'Перед очисткой данных'};
+let storeOK=false,storeMsg='',storeInfo=null,bc=null,warnedSave=false,pendingReload=false;
+function storeFail(msg){storeOK=false;storeMsg=msg;render()}
+function openStore(){
+  let req;
+  try{req=indexedDB.open('racion',3)}catch(e){storeFail('Браузер не открыл хранилище. Откройте приложение в обычной вкладке, не в приватном режиме.');return}
+  req.onupgradeneeded=()=>{
+    const d=req.result;
     if(!d.objectStoreNames.contains('kv'))d.createObjectStore('kv');
     if(!d.objectStoreNames.contains('products'))d.createObjectStore('products',{keyPath:'code'});
+    if(!d.objectStoreNames.contains('backups'))d.createObjectStore('backups',{autoIncrement:true});
   };
-  _dbReq.onerror=()=>{$('#v').innerHTML='<div class="empty"><h3>Не удалось открыть хранилище</h3><p>Отключите частный доступ в браузере и обновите страницу.</p></div>'};
-  _dbReq.onsuccess=()=>{
-    db=_dbReq.result;
-    db.onversionchange=()=>db.close();
+  req.onerror=()=>storeFail('Не удалось открыть хранилище данных. Проверьте настройки браузера и попробуйте снова.');
+  req.onblocked=()=>storeFail('Хранилище занято другой вкладкой Рациона. Закройте лишние вкладки и обновите страницу.');
+  req.onsuccess=()=>{
+    db=req.result;
+    db.onversionchange=()=>{storeOK=false;storeMsg='Приложение обновилось в другой вкладке. Обновите страницу, чтобы продолжить.';try{db.close()}catch(e){}render()};
     let q;
-    try{q=db.transaction('kv').objectStore('kv').get('s')}catch(e){render();return}
+    try{q=db.transaction('kv').objectStore('kv').get('s')}catch(e){storeFail('Не удалось прочитать данные. Обновите страницу.');return}
     q.onsuccess=()=>{
-      if(q.result)S=migrate(q.result);
+      try{if(q.result)S=migrate(q.result)}
+      catch(e){storeFail('Сохранённые данные не читаются. Новые записи не сохраняются, чтобы не перезаписать их. Обратитесь к разработчику или восстановите файл копии.');return}
       for(const p of[...S.fav,...S.recent])if(!p.mine)p.n=clean(p.n);
+      storeOK=true;
       render();
-      try{navigator.storage?.persist?.()}catch(e){}
+      requestPersist();
+      maybeAutoBackup();
+      setupSync();
     };
-    q.onerror=()=>render();
+    q.onerror=()=>storeFail('Не удалось прочитать данные. Обновите страницу, чтобы повторить.');
   };
-}catch(e){render()}
+}
+function storeErrHTML(){
+  return `<div class="store-err rise" role="alert"><h3>Данные не загружены</h3><p>${esc(storeMsg)}</p><button class="btn btn-pri" data-a="reload">Обновить страницу</button></div>`;
+}
+function save(){
+  if(!storeOK){
+    if(!warnedSave){warnedSave=true;alertDlg('Изменения не сохранены','Хранилище недоступно. Обновите страницу. Если ошибка повторяется, откройте приложение в обычной вкладке браузера.')}
+    return false;
+  }
+  try{
+    const tx=db.transaction('kv','readwrite');
+    tx.objectStore('kv').put(S,'s');
+    tx.oncomplete=()=>{try{bc&&bc.postMessage('changed')}catch(e){}};
+    tx.onerror=tx.onabort=()=>alertDlg('Не удалось сохранить данные','Проверьте место на устройстве и повторите действие. Изменения остались на экране.');
+  }catch(e){alertDlg('Не удалось сохранить данные','Повторите действие. Если ошибка повторяется, перезагрузите страницу.')}
+  return true;
+}
+function countEntries(s){let n=0;for(const d in s.days)n+=(s.days[d]||[]).length;return n}
+function hasUserData(s){return countEntries(s)>0||(s.mine||[]).length>0}
+/* Снимок текущих данных. Клонирование синхронное: вызов ДО изменения S сохраняет прежнее состояние. */
+function snapshot(reason){
+  return new Promise(res=>{
+    if(!db||!storeOK){res(false);return}
+    let payload;
+    try{payload={at:Date.now(),reason,count:countEntries(S),state:JSON.parse(JSON.stringify(S))}}catch(e){res(false);return}
+    const tx=db.transaction('backups','readwrite');
+    tx.objectStore('backups').add(payload);
+    tx.oncomplete=()=>{pruneBackups();res(true)};
+    tx.onerror=tx.onabort=()=>res(false);
+  });
+}
+function pruneBackups(){
+  if(!db)return;
+  const tx=db.transaction('backups','readwrite'),st=tx.objectStore('backups'),q=st.getAllKeys();
+  q.onsuccess=()=>{const ks=q.result;ks.slice(0,Math.max(0,ks.length-BK_MAX)).forEach(k=>st.delete(k))};
+}
+function listBackups(){
+  return new Promise(res=>{
+    if(!db)return res([]);
+    const out=[];
+    const req=db.transaction('backups').objectStore('backups').openCursor(null,'prev');
+    req.onsuccess=()=>{const c=req.result;if(c){const v=c.value;out.push({id:c.key,at:v.at,reason:v.reason,count:v.count});c.continue()}else res(out)};
+    req.onerror=()=>res(out);
+  });
+}
+async function maybeAutoBackup(){
+  if(!storeOK||!hasUserData(S))return;
+  const last=(await listBackups())[0];
+  if(!last||Date.now()-last.at>24*3600e3)await snapshot('auto');
+}
+async function restoreBackup(id){
+  const rec=await new Promise(res=>{const q=db.transaction('backups').objectStore('backups').get(+id);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null)});
+  if(!rec){await alertDlg('Копия не найдена','Возможно, её удалили при очистке старых копий.');return}
+  let next;
+  try{next=migrate(checkBackup(rec.state))}catch(e){await alertDlg('Копия повреждена','Эту копию не удалось прочитать. Текущие данные не изменены.');return}
+  if(!await confirmDlg('Восстановить копию?',`Копия от ${fmtStamp(rec.at)}: ${rec.count} зап. Текущие данные будут заменены. Перед этим текущее состояние сохранится в копиях.`,'Восстановить',false))return;
+  await snapshot('before-restore');
+  S=next;save();profPage='data';render(true);flash('Данные восстановлены из копии');
+}
+/* Проверка файла копии: отсекает неверную структуру до того, как что-то заменится. */
+function checkBackup(j){
+  const bad=m=>{throw new Error(m)};
+  if(!j||typeof j!=='object'||Array.isArray(j))bad('format');
+  if(j.v!==1&&j.v!==2)bad('version');
+  if(!j.days||typeof j.days!=='object'||Array.isArray(j.days))bad('format');
+  if(!Array.isArray(j.mine))bad('format');
+  const days={};
+  for(const d of Object.keys(j.days)){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d))bad('format');
+    const a=j.days[d];if(!Array.isArray(a))bad('format');
+    days[d]=a.map(e=>{
+      if(!e||typeof e.n!=='string')bad('format');
+      const o={n:e.n,g:+e.g||0,u:e.u,meal:Math.min(3,Math.max(0,+e.meal||0)),id:e.id?String(e.id):uid()};
+      K.forEach(x=>{const v=+e[x]||0;if(!Number.isFinite(v)||v<0)bad('format');o[x]=v});
+      if(!Number.isFinite(o.g)||o.g<0)bad('format');
+      return o;
+    });
+  }
+  return{...j,days,mine:j.mine.filter(p=>p&&typeof p.n==='string')};
+}
+/* Другая вкладка сохранила данные: подхватываем, чтобы не перезаписать их устаревшим состоянием. */
+function reloadFromStore(){
+  if(!db||!storeOK)return;
+  if(!$('#sh').hidden){pendingReload=true;return}
+  let q;try{q=db.transaction('kv').objectStore('kv').get('s')}catch(e){return}
+  q.onsuccess=()=>{
+    if(!q.result)return;
+    let next;try{next=migrate(q.result)}catch(e){return}
+    if(JSON.stringify(next)!==JSON.stringify(S)){S=next;render(true)}
+  };
+}
+function setupSync(){
+  try{bc=new BroadcastChannel('racion-sync');bc.onmessage=()=>reloadFromStore()}catch(e){bc=null}
+}
+async function requestPersist(){
+  try{
+    if(navigator.storage?.persist)await navigator.storage.persist();
+    const persisted=navigator.storage?.persisted?await navigator.storage.persisted():null;
+    const est=navigator.storage?.estimate?await navigator.storage.estimate():null;
+    storeInfo={persisted,usage:est&&est.usage,quota:est&&est.quota};
+    if(tab==2&&profPage==='data'&&storeOK)render(true);
+  }catch(e){}
+}
+async function fillBackups(){
+  const box=$('#bkList');if(!box||!db)return;
+  const list=await listBackups();
+  if(!box.isConnected)return;
+  box.innerHTML=list.length
+    ?list.map(b=>`<div class="drow bk-row"><span style="min-width:0"><span class="l-lab">${fmtStamp(b.at)}</span><span class="l-sub">${REASON[b.reason]||esc(b.reason)} · ${b.count} зап.</span></span>${btn('bkrestore','Восстановить',b.id,'mini-btn')}</div>`).join('')
+    :`<div class="drow"><span class="l-sub">Копий пока нет. Первая появится автоматически в течение дня или перед удалением записи.</span></div>`;
+}
+function clearStores(){
+  return new Promise((res,rej)=>{
+    const tx=db.transaction(['kv','products'],'readwrite');
+    tx.objectStore('kv').clear();tx.objectStore('products').clear();
+    tx.oncomplete=res;tx.onerror=tx.onabort=()=>rej(tx.error||new Error('clear'));
+  });
+}
+function flash(t){const el=$('#toast');el.hidden=false;el.textContent=t;clearTimeout(timer);timer=setTimeout(()=>el.hidden=true,3000)}
+const fmtStamp=t=>new Date(t).toLocaleString('ru',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
+openStore();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+addEventListener('visibilitychange',()=>{
+  if(document.hidden)return;
+  const n=iso(new Date());
+  if(n!=today){
+    if(day==today)day=n;
+    if(statDay==today)statDay=n;
+    today=n;render();
+  }else reloadFromStore();
+});
