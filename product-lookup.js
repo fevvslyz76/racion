@@ -60,10 +60,11 @@
 
     /* Один GET с таймаутом, повторами (429/5xx/сеть) и Retry-After.
        Возвращает {status, json} или {notFound:true}; бросает ошибку с category. */
-    async function getJson(url) {
+    async function getJson(url, maxAttempts) {
+      const tries = maxAttempts || attempts;
       if (!online()) throw cat('offline');
       let lastCategory = 'unknown';
-      for (let attempt = 1; attempt <= attempts; attempt++) {
+      for (let attempt = 1; attempt <= tries; attempt++) {
         await throttle();
         const ctl = typeof AbortController !== 'undefined' ? new AbortController() : { signal: undefined, abort() {} };
         const timer = setTimeout(() => ctl.abort(), timeoutMs);
@@ -92,7 +93,7 @@
           if (json == null) throw cat('unknown');
           return { status: res.status, json };
         }
-        if (attempt >= attempts) throw cat(lastCategory, { status: res && res.status, retryAfter });
+        if (attempt >= tries) throw cat(lastCategory, { status: res && res.status, retryAfter });
         const wait = backoffMs(attempt, retryAfter, random);
         if (retryAfter && wait > MAX_RETRY_AFTER) throw cat(lastCategory, { status: res && res.status, retryAfter });
         await sleep(wait);
@@ -111,7 +112,8 @@
     /* Резерв: классический v2-эндпоинт того же каталога (другой маршрут — при сбое v3). */
     async function fetchV2(code) {
       const qs = 'fields=code,product_name,product_name_ru,brands,manufacturing_places,image_front_url,image_url,nutriments,serving_size,nutrition_data_per,ingredients_text_ru,ingredients_text&lc=ru';
-      const r = await getJson(base + '/api/v2/product/' + encodeURIComponent(code) + '?' + qs);
+      // Резерв — одна попытка: повторы уже сделаны на v3, повторять тот же запрос незачем
+      const r = await getJson(base + '/api/v2/product/' + encodeURIComponent(code) + '?' + qs, 1);
       if (r.notFound) throw cat('notfound');
       const j = r.json;
       if (!j || !j.product || j.status === 0) throw cat('notfound');
@@ -131,15 +133,32 @@
       });
     }
 
-    async function fetchProduct(code) {
-      let json = null, c = null, ra = null;
-      try { json = await fetchV3(code); }
-      catch (e) { c = e.category; ra = e.retryAfter || null; }
-      if (c && c !== 'notfound' && c !== 'offline' && c !== 'ratelimit') {
-        try { json = await fetchV2(code); c = null; ra = null; }     // резерв только при сбое сервера/таймауте
-        catch (e2) { c = e2.category; ra = e2.retryAfter || null; }
+    /* Один вариант кода: v3; если v3 «не найдено» или сбой сервера/таймаут — v2 того же каталога.
+       Не делаем резервный запрос при офлайне и 429 (тот же сервер всё равно ответит так же). */
+    async function fetchOne(code) {
+      try { return { json: await fetchV3(code) }; }
+      catch (e) {
+        const c = e.category, ra = e.retryAfter || null;
+        if (c === 'offline' || c === 'ratelimit') return { category: c, retryAfter: ra };
+        try { return { json: await fetchV2(code) }; }
+        catch (e2) {
+          // «не найдено» на резерве не отменяет сбой основного источника: иначе сбой
+          // сервера выглядел бы как отсутствие товара.
+          if (e2.category === 'notfound' && c !== 'notfound') return { category: c, retryAfter: ra };
+          return { category: e2.category, retryAfter: e2.retryAfter || null };
+        }
       }
-      return { json, category: c, retryAfter: ra };
+    }
+    /* Все варианты кода (UPC-A: 13 и 12 знаков). Возвращает {json, code} | {category}. */
+    async function fetchProduct(code) {
+      let last = { category: 'notfound' };
+      for (const alt of Core.altCodes(code)) {
+        const r = await fetchOne(alt);
+        if (r.json) return { json: r.json, code: alt, category: null };
+        if (r.category !== 'notfound') return { json: null, category: r.category, retryAfter: r.retryAfter };
+        last = r;
+      }
+      return { json: null, category: 'notfound' };
     }
 
     async function run(code) {
@@ -160,11 +179,12 @@
       if (category) {
         return { status: 'error', category, retryAfter };
       }
-      const prod = Core.parseOFFProduct(json, { code });
+      const prod = Core.parseOFFProduct(json.json || json, { code });
       if (!prod) {
         await cache.put({ code, negative: true, negativeUntil: now() + NEG_TTL, retrievedAt: now() });
         return { status: 'notfound', negative: true, fromCache: false };
       }
+      prod.code = code;                                  // кэшируем под тем кодом, который сканировали
       const rec2 = merge(prod, rec && !rec.negative ? rec : null, now());
       await cache.put(rec2);
       return { status: 'ok', product: rec2, fromCache: false };
@@ -177,8 +197,9 @@
       const task = (async () => {
         const { json, category } = await fetchProduct(code);
         if (category || !json) return null;
-        const prod = Core.parseOFFProduct(json, { code });
+        const prod = Core.parseOFFProduct(json.json || json, { code });
         if (!prod) return null;
+        prod.code = code;
         const cur = await Promise.resolve().then(() => cache.get(code)).catch(() => null);
         if (!cur || cur.negative || cur.mine) return null;
         const rec2 = merge(prod, cur, now());
@@ -204,7 +225,27 @@
     return { lookup, refresh, _fetchProduct: fetchProduct };
   }
 
-  const api = { create, backoffMs, REFRESH_AFTER, NEG_TTL };
+  /* Поиск по названию в списке продуктов. Все слова запроса должны встречаться в названии
+     (регистр и «ё» не важны). Сначала — совпадения с начала названия. */
+  function normName(x) {
+    return String(x == null ? '' : x).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9%,.\s-]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function searchByName(list, query, limit) {
+    const q = normName(query);
+    if (!q) return [];
+    const words = q.split(' ').filter(Boolean);
+    const scored = [];
+    for (const p of list || []) {
+      const n = normName(p.n || p.name);
+      if (!n || !words.every(w => n.indexOf(w) >= 0)) continue;
+      const score = n.indexOf(words[0]) === 0 ? 0 : (n.indexOf(' ' + words[0]) >= 0 ? 1 : 2);
+      scored.push([score, n.length, p]);
+    }
+    scored.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    return scored.slice(0, limit || 30).map(x => x[2]);
+  }
+
+  const api = { create, backoffMs, REFRESH_AFTER, NEG_TTL, searchByName, normName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   global.RacionLookup = api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

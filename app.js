@@ -52,6 +52,7 @@ const BASE=`Куриная грудка, варёная chicken breast boiled|16
 Пельмени варёные|250|11|12|24
 Пицца маргарита pizza|266|11|10|33
 Бургер burger|254|13|10|29`.split('\n').map(l=>{let [n,k,p,f,c]=l.split('|');return{n,k:+k,p:+p,f:+f,c:+c}});
+if(window.COMMON_FOODS)BASE.push(...String(window.COMMON_FOODS).split('\n').map(l=>{let [n,k,p,f,c]=l.split('|');return{n,k:+k,p:+p,f:+f,c:+c,common:1}}).filter(p=>p.n&&Number.isFinite(p.k)));
 const CORE=new Set(BASE.map(p=>p.n));
 if(window.FOODS)BASE.push(...String(window.FOODS).split('\n').map(l=>{let [n,k,p,f,c]=l.split('|');return{n,k:+k,p:+p,f:+f,c:+c}}).filter(p=>p.n&&Number.isFinite(p.k)));
 const clean=n=>/(варён|жарен|запечён|тушён|на пару|на гриле|под грилем|печён|отварн)/.test(n)?n.replace(/, приготовленн(ый|ая|ое|ые)(?=,)/,''):n;

@@ -131,8 +131,18 @@
     if (!json) return null;
     const p = json.product || json;
     if (!p) return null;
-    const nm = firstNonEmpty(p.product_name_ru) || firstNonEmpty(p.product_name);
-    if (!nm) return null;
+    // Название: русское → основное → родовое (ru/основное) → английское → сокращённое.
+    // Раньше продукт без product_name_ru/product_name отбрасывался как «не найдено».
+    let nm = firstNonEmpty(p.product_name_ru) || firstNonEmpty(p.product_name) ||
+      firstNonEmpty(p.generic_name_ru) || firstNonEmpty(p.generic_name) ||
+      firstNonEmpty(p.product_name_en) || firstNonEmpty(p.abbreviated_product_name);
+    const brandGuess = firstBrand(p.brands);
+    const hasNutri = !!(p.nutriments && Object.keys(p.nutriments).length);
+    if (!nm) {
+      // Без названия — только если есть хоть какая-то полезная информация
+      if (!brandGuess && !hasNutri) return null;
+      nm = brandGuess ? brandGuess + ' (название не указано)' : 'Продукт без названия';
+    }
 
     const u = p.nutriments || {};
     // Энергия: сначала ккал, иначе кДж/4.184, иначе из макро
@@ -163,6 +173,7 @@
     return {
       code: p.code || json.code || opts.code || null,
       name: nm,
+      nameMissing: nm.indexOf('(название не указано)') >= 0 || nm === 'Продукт без названия',
       nameRu: firstNonEmpty(p.product_name_ru) || null,
       brand: brand || null,
       manufacturer: manufacturer || null,
@@ -177,6 +188,16 @@
       categories: Array.isArray(p.categories_tags) ? p.categories_tags : null,
       mine: false, userMod: null
     };
+  }
+
+  /* ————— Варианты написания кода для запроса в базу —————
+     UPC-A (12 цифр) в базе может храниться и с ведущим нулём (13), и без него.
+     Возвращаем канонический код первым, затем альтернативу. */
+  function altCodes(code) {
+    const c = String(code || '');
+    const out = [c];
+    if (c.length === 13 && c[0] === '0') out.push(c.slice(1));       // UPC-A как 12 цифр
+    return out;
   }
 
   /* ————— Применение ручных правок пользователя ————— */
@@ -289,7 +310,7 @@
   const Core = {
     digitsOnly, isAllDigits, checkDigit, checkDigitOk, expandUPCE, validateBarcode,
     numOrNull, firstBrand, firstNonEmpty, completeness, completenessLabel,
-    parseOFFProduct, withUserMod, applyUserEdits, hasAnyNutrition, parseNutrientInput,
+    parseOFFProduct, withUserMod, applyUserEdits, hasAnyNutrition, parseNutrientInput, altCodes,
     scaleNutrition, mergeProducts, plural, fmt
   };
 
